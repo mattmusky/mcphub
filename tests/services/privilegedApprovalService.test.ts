@@ -17,7 +17,8 @@ const digest = (kind: 'request' | 'response', body: string) =>
 function setup() {
   const db = new DatabaseSync(':memory:');
   let time = Date.now();
-  let decision: 'pending' | 'allow' | 'deny' = 'pending';
+  let decision: 'pending' | 'allow' | 'deny' | 'expired' = 'pending';
+  let requestNumber: number | undefined;
   let signResponse = true;
   let wrongId = false;
   let wrongNonce = false;
@@ -41,6 +42,7 @@ function setup() {
       nonce: wrongNonce ? 'stale' : incoming.nonce,
       until: expired ? time : time + 3600000,
       decision,
+      requestNumber,
     });
     return new Response(body, {
       headers: {
@@ -68,6 +70,9 @@ function setup() {
     requests,
     send,
     invocation,
+    setNumber: (value: number) => {
+      requestNumber = value;
+    },
     setDecision: (next: typeof decision) => {
       decision = next;
     },
@@ -92,9 +97,12 @@ function setup() {
 
 describe('privileged tool approvals', () => {
   it('adds a single approval cue only for gated descriptions', () => {
-    const cue = 'Requires approval:';
+    const cue = 'Requires approval: Pre-request via mcphub_request_access (reusable tool).';
     expect(describeApproval('', ['privileged_tool'])).toBe(cue);
-    expect(describeApproval('Read', [' Privileged_Values '])).toBe(`${cue} Read`);
+    expect(describeApproval('Read', [' Privileged_Values '])).toBe(
+      'Requires approval: Pre-request via mcphub_request_access (exact arguments, one use). Read',
+    );
+    expect(describeApproval('Requires approval: Save', ['privileged_tool'])).toBe(`${cue} Save`);
     expect(describeApproval(`${cue} Save`, ['privileged_tool'])).toBe(`${cue} Save`);
     expect(describeApproval('Read', ['unprivileged'])).toBe('Read');
   });
@@ -237,6 +245,63 @@ describe('privileged tool approvals', () => {
     }
   });
 
+  it('links a plan, pending fallback and reusable calls to one receipt and Slack number', async () => {
+    const t = setup();
+    try {
+      const call = { ...t.invocation, mode: 'tool' as const };
+      const plan = await t.service.review({ ...call, reason: 'Edit' }, webhook, secret, 'plan');
+      expect(plan.requestNumber).toBeUndefined();
+      t.setNumber(15);
+      const invoke = (traceparent: string) =>
+        t.service.authorize(
+          { ...call, arguments: { id: 9 }, dispatchContext: { traceparent, 'client/attempt': traceparent } },
+          webhook,
+          secret,
+        );
+      await expect(invoke('first')).rejects.toMatchObject({
+        approvalId: plan.requestId,
+        status: 'pending',
+        requestNumber: 15,
+      });
+      const query = { subject: call.subject, receipt: plan.requestId };
+      expect(await t.service.status(query, webhook, secret)).toMatchObject({
+        requestId: plan.requestId,
+        requestNumber: 15,
+        decision: 'pending',
+      });
+      t.setDecision('allow');
+      await expect(invoke('second')).resolves.toBe(plan.requestId);
+      await expect(invoke('third')).resolves.toBe(plan.requestId);
+      expect(new Set(t.requests.map((r) => r.requestId)).size).toBe(1);
+      t.setDecision('pending');
+      await expect(
+        t.service.authorize(
+          {
+            ...call,
+            dispatchContext: { headers: { 'X-Tenant': 'different' } },
+          },
+          webhook,
+          secret,
+        ),
+      ).rejects.toMatchObject({ status: 'pending' });
+      expect(t.requests.at(-1)?.requestId).not.toBe(plan.requestId);
+    } finally {
+      t.db.close();
+    }
+  });
+
+  it('renews an expired fallback receipt once and still blocks dispatch', async () => {
+    const t = setup();
+    try {
+      t.setDecision('expired');
+      await expect(t.authorize()).rejects.toMatchObject({ status: 'expired' });
+      expect(t.requests).toHaveLength(2);
+      expect(t.requests[0].requestId).not.toBe(t.requests[1].requestId);
+    } finally {
+      t.db.close();
+    }
+  });
+
   it('rejects an expired grant and sends nothing for a non-system credential', async () => {
     const t = setup();
     try {
@@ -285,7 +350,7 @@ describe('privileged tool approvals', () => {
       expect(a.fingerprints.serverConfig).toBe(b.fingerprints.serverConfig);
       expect(a.fingerprints.arguments).toBe(b.fingerprints.arguments);
       expect(a.fingerprints.dispatchContext).not.toBe(b.fingerprints.dispatchContext);
-      expect(test.requests[2].requestId).not.toBe(test.requests[0].requestId);
+      expect(test.requests[2].requestId).toBe(test.requests[0].requestId);
       expect(JSON.stringify(info.mock.calls)).toContain('traceparent');
       expect(JSON.stringify(info.mock.calls)).not.toMatch(
         /test-trace|private field name|private value|agent-a|scratch\.example|client-session/,

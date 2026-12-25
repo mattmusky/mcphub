@@ -24,7 +24,7 @@ import {
   resolveNameFromGroup,
 } from '../utils/mcpRouteNames.js';
 import { projectGroupToolName, assertValidGroupToolNames } from '../utils/groupToolNames.js';
-import { isSafePassthroughHeader } from '../utils/passthroughHeaders.js';
+import { collectPassthroughHeaders, isSafePassthroughHeader } from '../utils/passthroughHeaders.js';
 import {
   formatOpenApiToolResult,
   summarizeOpenApiResultForAudit,
@@ -49,6 +49,7 @@ import {
 import { getToolPolicy } from './toolPolicyService.js';
 import { resolveAuthorizationSubject } from './authorization/index.js';
 import {
+  type ApprovalInvocation,
   authorizePrivilegedTool,
   approvalMode,
   describeApproval,
@@ -570,11 +571,16 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
     {
       name: 'mcphub_request_access',
       description:
-        'Pre-request privileged tools on this route without executing them. Use listed tool names, exact arguments and a brief job description. Requests batch across routes for your dedicated key. Check mcphub_request_status before calling.',
+        'Discover first. Before use, batch all needed privileged tools on this route (up to 20) with one shared reason. Use listed names and include exact arguments for one-use approvals. Pre-request newly needed tools the same way. Keep returned requestIds and check mcphub_request_status instead of resubmitting. After allow, invoke normally on this route without IDs.',
       inputSchema: {
         type: 'object',
         properties: {
-          reason: { type: 'string', minLength: 1, maxLength: 240 },
+          reason: {
+            type: 'string',
+            description: 'Explain the goal and intended changes to the reviewer. Omit secrets.',
+            minLength: 1,
+            maxLength: 240,
+          },
           items: {
             type: 'array',
             minItems: 1,
@@ -592,7 +598,7 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
     {
       name: 'mcphub_request_status',
       description:
-        'Check approval receipt IDs for this dedicated key. Does not execute or consume approvals.',
+        'Check unchanged receipt IDs from mcphub_request_access. Report the Slack requestNumber when available. Wait while pending. Stop on denial. This check never consumes a grant.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -857,7 +863,7 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
       const mode = approvalMode(getServerToolConfig(info, tool)?.tags);
       if (!mode) return undefined;
       approvalRequired = true;
-      return async (args: unknown, dispatchContext?: unknown) => {
+      return async (args: unknown, dispatchContext?: ApprovalInvocation['dispatchContext']) => {
         try {
           if (containsStagingRef(args)) throw new ToolApprovalError('unavailable');
           const id = await authorizePrivilegedTool({
@@ -885,6 +891,27 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
       };
     };
 
+    // Plan against the same forwarded HTTP identity that will be used at dispatch.
+    const httpHeaders = (names?: string[]) => {
+      if (!names) return undefined;
+      const source = extra?.headers ?? RequestContextService.getInstance().getHeaders();
+      if (!source) return undefined;
+      const headers: Record<string, string> = {};
+      for (const name of names) {
+        if (!isSafePassthroughHeader(name)) continue;
+        const value = source[name] || source[name.toLowerCase()];
+        if (value) headers[name] = Array.isArray(value) ? value[0] : String(value);
+      }
+      return headers;
+    };
+    const mcpHeaders = (info: ServerInfo) => {
+      if (!info.config?.passthroughHeaders?.length) return undefined;
+      const headers = collectPassthroughHeaders(
+        RequestContextService.getInstance().getHeaders(),
+        info.config.passthroughHeaders,
+      );
+      return Object.keys(headers).length ? headers : undefined;
+    };
     const preparedHttpArguments = async (
       info: ServerInfo,
       tool: Tool,
@@ -905,9 +932,7 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
       // Staged paths are allocated during dispatch and aren't stable review inputs.
       if (containsStagingRef(args)) throw new ToolApprovalError('unavailable');
       return ({ arguments: finalArgs, _meta }: Parameters<Client['callTool']>[0]) => {
-        // Progress tokens belong to a single request and can change on retry.
-        const { progressToken: _progressToken, ...metadata } = _meta ?? {};
-        return approve(finalArgs ?? {}, metadata);
+        return approve(finalArgs ?? {}, { ..._meta, headers: mcpHeaders(info) });
       };
     };
 
@@ -985,7 +1010,13 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
               results.push({ tool: item.tool, decision: 'not_required' });
               continue;
             }
+            const headers = info.openApiClient
+              ? httpHeaders(info.config?.openapi?.passthroughHeaders)
+              : info.graphqlClient
+                ? httpHeaders(info.config?.graphql?.passthroughHeaders)
+                : mcpHeaders(info);
             const response = await planApproval({
+              dispatchContext: { headers },
               subject,
               mode,
               reason: input.reason,
@@ -1331,33 +1362,7 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
           // Remove server prefix from tool name if present
           const cleanToolName = normalizeToolNameForServer(targetServerInfo.name, tool.name);
 
-          // Extract passthrough headers from extra or request context
-          let passthroughHeaders: Record<string, string> | undefined;
-          let requestHeaders: Record<string, string | string[] | undefined> | null = null;
-
-          // Try to get headers from extra parameter first (if available)
-          if (extra?.headers) {
-            requestHeaders = extra.headers;
-          } else {
-            // Fallback to request context service
-            const requestContextService = RequestContextService.getInstance();
-            requestHeaders = requestContextService.getHeaders();
-          }
-
-          if (requestHeaders && targetServerInfo.config?.openapi?.passthroughHeaders) {
-            passthroughHeaders = {};
-            for (const headerName of targetServerInfo.config.openapi.passthroughHeaders) {
-              if (!isSafePassthroughHeader(headerName)) continue;
-              // Handle different header name cases (Express normalizes headers to lowercase)
-              const headerValue =
-                requestHeaders[headerName] || requestHeaders[headerName.toLowerCase()];
-              if (headerValue) {
-                passthroughHeaders[headerName] = Array.isArray(headerValue)
-                  ? headerValue[0]
-                  : String(headerValue);
-              }
-            }
-          }
+          const passthroughHeaders = httpHeaders(targetServerInfo.config?.openapi?.passthroughHeaders);
 
           const stateId = targetServerInfo.config?.openapi?.cookieSession
             ? getToolStateId(targetServerInfo, cookieSessionId)
@@ -1442,24 +1447,7 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
             arguments: summarizeArgumentsForLogging(finalArgs),
           });
 
-          let passthroughHeaders: Record<string, string> | undefined;
-          const requestHeaders = extra?.headers
-            ? extra.headers
-            : RequestContextService.getInstance().getHeaders();
-
-          if (requestHeaders && targetServerInfo.config?.graphql?.passthroughHeaders) {
-            passthroughHeaders = {};
-            for (const headerName of targetServerInfo.config.graphql.passthroughHeaders) {
-              if (!isSafePassthroughHeader(headerName)) continue;
-              const headerValue =
-                requestHeaders[headerName] || requestHeaders[headerName.toLowerCase()];
-              if (headerValue) {
-                passthroughHeaders[headerName] = Array.isArray(headerValue)
-                  ? headerValue[0]
-                  : String(headerValue);
-              }
-            }
-          }
+          const passthroughHeaders = httpHeaders(targetServerInfo.config?.graphql?.passthroughHeaders);
 
           await reserveHostedIfNeeded(targetServerInfo.name, cleanToolName);
           const result = await targetServerInfo.graphqlClient.callTool(
@@ -1673,33 +1661,7 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
           arguments: summarizeArgumentsForLogging(request.params.arguments),
         });
 
-        // Extract passthrough headers from extra or request context
-        let passthroughHeaders: Record<string, string> | undefined;
-        let requestHeaders: Record<string, string | string[] | undefined> | null = null;
-
-        // Try to get headers from extra parameter first (if available)
-        if (extra?.headers) {
-          requestHeaders = extra.headers;
-        } else {
-          // Fallback to request context service
-          const requestContextService = RequestContextService.getInstance();
-          requestHeaders = requestContextService.getHeaders();
-        }
-
-        if (requestHeaders && serverInfo.config?.openapi?.passthroughHeaders) {
-          passthroughHeaders = {};
-          for (const headerName of serverInfo.config.openapi.passthroughHeaders) {
-            if (!isSafePassthroughHeader(headerName)) continue;
-            // Handle different header name cases (Express normalizes headers to lowercase)
-            const headerValue =
-              requestHeaders[headerName] || requestHeaders[headerName.toLowerCase()];
-            if (headerValue) {
-              passthroughHeaders[headerName] = Array.isArray(headerValue)
-                ? headerValue[0]
-                : String(headerValue);
-            }
-          }
-        }
+        const passthroughHeaders = httpHeaders(serverInfo.config?.openapi?.passthroughHeaders);
 
         const finalArgs = request.params.arguments || {};
         const stateId = serverInfo.config?.openapi?.cookieSession
@@ -1782,24 +1744,7 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
           arguments: summarizeArgumentsForLogging(finalArgs),
         });
 
-        let passthroughHeaders: Record<string, string> | undefined;
-        const requestHeaders = extra?.headers
-          ? extra.headers
-          : RequestContextService.getInstance().getHeaders();
-
-        if (requestHeaders && serverInfo.config?.graphql?.passthroughHeaders) {
-          passthroughHeaders = {};
-          for (const headerName of serverInfo.config.graphql.passthroughHeaders) {
-            if (!isSafePassthroughHeader(headerName)) continue;
-            const headerValue =
-              requestHeaders[headerName] || requestHeaders[headerName.toLowerCase()];
-            if (headerValue) {
-              passthroughHeaders[headerName] = Array.isArray(headerValue)
-                ? headerValue[0]
-                : String(headerValue);
-            }
-          }
-        }
+        const passthroughHeaders = httpHeaders(serverInfo.config?.graphql?.passthroughHeaders);
 
         await reserveHostedIfNeeded(serverInfo.name, cleanToolName);
         const result = await serverInfo.graphqlClient.callTool(
@@ -2005,7 +1950,11 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
         isError: true,
         ...(approval ? {
           structuredContent: {
-            approval: { status: approval.status, requestId: approval.approvalId },
+            approval: {
+              status: approval.status,
+              requestId: approval.approvalId,
+              requestNumber: approval.requestNumber,
+            },
           },
         } : {}),
       };

@@ -31,8 +31,15 @@ export const requiresToolApproval = (tags?: readonly string[]): boolean =>
 
 // Add the cue only when presenting tools. Keep stored descriptions and embeddings unchanged.
 export const describeApproval = (description: string, tags?: readonly string[]): string => {
-  if (!requiresToolApproval(tags) || /^Requires approval:/i.test(description)) return description;
-  return description ? `Requires approval: ${description}` : 'Requires approval:';
+  const mode = approvalMode(tags);
+  if (!mode) return description;
+  const scope = mode === 'exact' ? 'exact arguments, one use' : 'reusable tool';
+  const cue = `Requires approval: Pre-request via mcphub_request_access (${scope}).`;
+  const body = description.replace(
+    /^Requires approval:\s*(?:Pre-request via mcphub_request_access \([^)]+\)\.\s*)?/i,
+    '',
+  );
+  return body ? `${cue} ${body}` : cue;
 };
 
 export const approvalMode = (tags?: readonly string[]) => {
@@ -45,7 +52,12 @@ export const approvalMode = (tags?: readonly string[]) => {
 };
 
 type ApprovalDecision = 'pending' | 'allow' | 'deny' | 'expired' | 'unregistered';
-type Answer = { decision: ApprovalDecision; until?: number; requestId: string };
+type Answer = {
+  decision: ApprovalDecision;
+  until?: number;
+  requestId: string;
+  requestNumber?: number;
+};
 type StatusQuery = { subject: AuthorizationSubject; receipt: string };
 type StoredApproval = {
   id: string;
@@ -65,7 +77,7 @@ export interface ApprovalInvocation {
   groupId?: string;
   sessionId?: string;
   arguments: unknown;
-  dispatchContext?: unknown;
+  dispatchContext?: { headers?: Record<string, string>; [name: string]: unknown };
 }
 
 export class ToolApprovalError extends Error {
@@ -78,10 +90,11 @@ export class ToolApprovalError extends Error {
       | 'expired'
       | 'unregistered',
     public readonly approvalId?: string,
+    public readonly requestNumber?: number,
   ) {
     super(
       status === 'pending'
-        ? `Approval pending (${approvalId}). Retry the same tool call after approval.`
+        ? `Approval pending${requestNumber ? ` (Slack #${requestNumber})` : ''}. Check mcphub_request_status with receipt ${approvalId}. Wait for allow before calling again.`
         : status === 'unregistered'
           ? 'A dedicated bearer key must be registered for approvals.'
           : status === 'expired'
@@ -291,7 +304,17 @@ export class PrivilegedApprovalService {
         until > this.now() + 24 * 3600_000)
     )
       throw new ToolApprovalError('unavailable');
-    return { requestId, decision: result.decision, until: result.until };
+    const { requestNumber } = result;
+    return {
+      requestId,
+      decision: result.decision,
+      until,
+      ...(typeof requestNumber === 'number' &&
+      Number.isSafeInteger(requestNumber) &&
+      requestNumber > 0
+        ? { requestNumber }
+        : {}),
+    };
   }
 
   async status(input: StatusQuery, url: URL, secret: string) {
@@ -305,7 +328,11 @@ export class PrivilegedApprovalService {
         .prepare("SELECT 1 FROM tool_approvals WHERE id=? AND state='consumed'")
         .get(input.receipt)
     ) {
-      return { requestId: input.receipt, decision: 'consumed' };
+      return {
+        requestId: input.receipt,
+        decision: 'consumed',
+        requestNumber: answer.requestNumber,
+      };
     }
     return answer;
   }
@@ -328,21 +355,10 @@ export class PrivilegedApprovalService {
       mode = 'exact',
     } = invocation;
     const args = invocation.arguments ?? {};
-    // Bind the resolved target and principal. Transport metadata and session IDs
-    // are ephemeral. Forwarded HTTP credentials must never share an approval.
-    const dispatchContext = Object.fromEntries(
-      Object.entries(invocation.dispatchContext ?? {}).filter(
-        ([name, value]) =>
-          value !== undefined &&
-          ![
-            'traceparent',
-            'tracestate',
-            'x-codex-turn-metadata',
-            'openai/session',
-            'stateId',
-          ].includes(name),
-      ),
-    );
+    // Only the gateway's forwarded HTTP headers affect the dispatch identity.
+    // Attempt metadata is diagnostic only. Gated MCP calls strip custom fields
+    // before dispatch, so they cannot supply unreviewed tool inputs.
+    const dispatchContext = { headers: invocation.dispatchContext?.headers };
     const scope = {
       url: url.href,
       subject,
@@ -389,7 +405,8 @@ export class PrivilegedApprovalService {
       this.db
         .prepare("DELETE FROM tool_approvals WHERE scope=? AND id=? AND state='pending'")
         .run(scopeId, approval.id);
-      if (operation === 'plan' && retry) return this.review(invocation, url, secret, 'plan', false);
+      // Start one new review for an expired receipt, including an unplanned call.
+      if (retry) return this.review(invocation, url, secret, operation, false);
     }
     if (operation === 'invoke' && answer.decision === 'allow') {
       const statement =
@@ -410,6 +427,7 @@ export class PrivilegedApprovalService {
       throw new ToolApprovalError(
         answer.decision === 'deny' ? 'denied' : answer.decision,
         answer.requestId,
+        answer.requestNumber,
       );
     return answer.requestId;
   }

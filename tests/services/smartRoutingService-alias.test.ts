@@ -104,7 +104,7 @@ describe('smartRoutingService group server alias', () => {
       });
       const search = await handleSearchToolsRequest('fetch', 10, 'smart-session');
       const hit = JSON.parse(search.content[0].text).tools[0];
-      expect(hit.description).toBe('Requires approval: Fetch a URL');
+      expect(hit.description).toBe('Requires approval: Pre-request via mcphub_request_access (reusable tool). Fetch a URL');
       const detail = await handleDescribeToolRequest(hit.name, 'smart-session');
       expect(JSON.parse(detail.content[0].text).tool.description).toBe(hit.description);
       expect(fetchTool.description).toBe('Fetch a URL');
@@ -126,7 +126,7 @@ describe('smartRoutingService group server alias', () => {
     ]);
     const search = await handleSearchToolsRequest('fetch', 10, 'smart-session');
     expect(JSON.parse(search.content[0].text).tools[0].description).toBe(
-      'Requires approval: Fetch cached page',
+      'Requires approval: Pre-request via mcphub_request_access (reusable tool). Fetch cached page',
     );
   });
 
