@@ -66,7 +66,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { isReplicaMode } from '../utils/replicaMode.js';
 import { withKeyedLock, withLockConnection, withReplicaLock } from './replicaLock.js';
 import type { ToolPolicyAudit } from '../types/index.js';
-import { isSafePassthroughHeader } from '../utils/passthroughHeaders.js';
+import { collectPassthroughHeaders, isSafePassthroughHeader } from '../utils/passthroughHeaders.js';
+export { collectPassthroughHeaders };
 import { observeToolCall } from './metricsService.js';
 import {
   hasPersonalOAuth,
@@ -2096,36 +2097,6 @@ export const cleanupAllServers = (): void => {
   cleanupAllProxychainsConfigs();
 };
 
-const headerValueToString = (value: string | string[] | undefined): string | undefined => {
-  if (Array.isArray(value)) {
-    return value[0];
-  }
-
-  return typeof value === 'string' ? value : undefined;
-};
-
-const getHeaderValue = (
-  headers: Record<string, string | string[] | undefined>,
-  name: string,
-): string | string[] | undefined => {
-  if (headers[name]) {
-    return headers[name];
-  }
-
-  const lowerName = name.toLowerCase();
-  if (headers[lowerName]) {
-    return headers[lowerName];
-  }
-
-  for (const [key, value] of Object.entries(headers)) {
-    if (key.toLowerCase() === lowerName) {
-      return value;
-    }
-  }
-
-  return undefined;
-};
-
 const getHttpErrorStatusCode = (error: unknown): number | undefined => {
   if (!error || typeof error !== 'object') {
     return undefined;
@@ -2161,36 +2132,6 @@ const isRecoverableHttp4xxError = (error: unknown): boolean => {
       : '';
 
   return /Error POSTing to endpoint \(HTTP 40[14]/.test(message);
-};
-
-export const collectPassthroughHeaders = (
-  requestHeaders: Record<string, string | string[] | undefined> | null,
-  passthroughHeaderNames?: string[],
-): Record<string, string> => {
-  if (
-    !requestHeaders ||
-    !Array.isArray(passthroughHeaderNames) ||
-    passthroughHeaderNames.length === 0
-  ) {
-    return {};
-  }
-
-  const passthroughHeaders: Record<string, string> = {};
-
-  for (const headerName of passthroughHeaderNames) {
-    const normalizedHeaderName = headerName.trim();
-    if (!isSafePassthroughHeader(normalizedHeaderName)) {
-      continue;
-    }
-
-    const headerValue = headerValueToString(getHeaderValue(requestHeaders, normalizedHeaderName));
-
-    if (headerValue !== undefined) {
-      passthroughHeaders[normalizedHeaderName] = headerValue;
-    }
-  }
-
-  return passthroughHeaders;
 };
 
 export const createRequestContextAwareFetch = (
@@ -2609,16 +2550,14 @@ const callToolWithReconnectInner = async (
     arguments: withoutHiddenArguments(serverInfo, toolParams.name, toolParams.arguments),
   };
   if (approve) {
-    const metadata = toolParams._meta;
-    if (
-      metadata &&
-      typeof metadata.callId === 'string' &&
-      Object.prototype.hasOwnProperty.call(metadata, 'x-codex-turn-metadata')
-    ) {
-      // A Codex call ID belongs to one attempt. Remove it from the actual
-      // invocation so the approval covers exactly the metadata sent upstream.
-      const { callId: _callId, ...upstreamMetadata } = metadata;
-      toolParams._meta = upstreamMetadata;
+    // Pre-approval has no client metadata. Forward only known transport fields
+    // so per-call IDs cannot split grants or inject unreviewed upstream options.
+    if (toolParams._meta) {
+      toolParams._meta = Object.fromEntries(
+        Object.entries(toolParams._meta).filter(([name]) =>
+          ['progressToken', 'traceparent', 'tracestate', 'openai/session', 'x-codex-turn-metadata'].includes(name),
+        ),
+      );
     }
     await approve(toolParams);
     // After consuming an approval, an upstream timeout has an unknown outcome.

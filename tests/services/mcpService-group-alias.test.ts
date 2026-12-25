@@ -378,7 +378,7 @@ describe('mcpService group server alias', () => {
     });
     const list = async () =>
       (await handleListToolsRequest({}, { sessionId: 'team-session' })).tools[0].description;
-    expect(await list()).toBe('Requires approval: Retrieve a page');
+    expect(await list()).toBe('Requires approval: Pre-request via mcphub_request_access (reusable tool). Retrieve a page');
     expect(config.description).toBe('Retrieve a page');
     config.tags = [];
     expect(await list()).toBe('Retrieve a page');
