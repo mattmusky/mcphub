@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   PrivilegedApprovalService,
   requiresToolApproval,
+  approvalMode,
 } from '../../src/services/privilegedApprovalService.js';
 import { logger } from '../../src/utils/logger.js';
 
@@ -18,7 +19,14 @@ function setup() {
   let decision: 'pending' | 'allow' | 'deny' = 'pending';
   let signResponse = true;
   let wrongId = false;
-  const requests: Array<{ requestId: string; caller: { keyId: string }; arguments?: unknown }> = [];
+  let wrongNonce = false;
+  let expired = false;
+  const requests: Array<{
+    requestId: string;
+    keyId: string;
+    keyName?: string;
+    arguments?: unknown;
+  }> = [];
   const send = jest.fn<typeof fetch>(async (_url, init) => {
     const raw = String(init?.body);
     expect(new Headers(init?.headers).get('x-mcphub-approval-signature')).toBe(
@@ -27,7 +35,12 @@ function setup() {
     expect(init?.redirect).toBe('error');
     const incoming = JSON.parse(raw);
     requests.push(incoming);
-    const body = JSON.stringify({ requestId: wrongId ? 'another' : incoming.requestId, decision });
+    const body = JSON.stringify({
+      requestId: wrongId ? 'another' : incoming.requestId,
+      nonce: wrongNonce ? 'stale' : incoming.nonce,
+      until: expired ? time : time + 3600000,
+      decision,
+    });
     return new Response(body, {
       headers: {
         'x-mcphub-approval-signature': signResponse ? digest('response', body) : '0'.repeat(64),
@@ -36,16 +49,20 @@ function setup() {
   });
   const service = new PrivilegedApprovalService(db, send, () => time);
   const invocation = {
-    subject: { authMethod: 'bearer_key_system' as const, credential: { keyId: 'agent-a' } },
+    subject: {
+      authMethod: 'bearer_key_system' as const,
+      credential: { keyId: 'agent-a', keyName: 'multica-homelab-copilot' },
+    },
     server: 'scratch',
     serverId: 'scratch-id',
     serverConfig: { url: 'https://scratch.example.test/mcp' },
     tool: 'rename',
     groupId: 'group-id',
     sessionId: 'client-session',
-    arguments: { id: 7, name: 'approved', accessToken: 'synthetic' },
+    arguments: { id: 7, name: 'approved' },
   };
   return {
+    service,
     db,
     requests,
     send,
@@ -59,11 +76,16 @@ function setup() {
     invalidSignature: () => {
       signResponse = false;
     },
+    wrongNonce: () => {
+      wrongNonce = true;
+    },
+    expired: () => {
+      expired = true;
+    },
     invalidId: () => {
       wrongId = true;
     },
-    authorize: (call = invocation, includeArguments = false) =>
-      service.authorize(call, webhook, secret, includeArguments),
+    authorize: (call = invocation) => service.authorize(call, webhook, secret),
   };
 }
 
@@ -71,6 +93,30 @@ describe('privileged tool approvals', () => {
   it('matches the configured tool tag case-insensitively', () => {
     expect(requiresToolApproval([' billing ', ' Privileged '])).toBe(true);
     expect(requiresToolApproval(['unprivileged'])).toBe(false);
+    expect(approvalMode([' Privileged_Values '])).toBe('exact');
+    expect(approvalMode(['privileged_tool', 'privileged_values'])).toBe('exact');
+  });
+
+  it('sends only authenticated key identity and exact arguments without a toggle', async () => {
+    const t = setup();
+    try {
+      const request = {
+        ...t.invocation,
+        arguments: { id: 4, agentName: 'untrusted', name: 'change' },
+      };
+      await t.service.review(request, webhook, secret, 'plan');
+      expect(t.requests[0]).toMatchObject({
+        keyId: 'agent-a',
+        keyName: 'multica-homelab-copilot',
+        arguments: request.arguments,
+      });
+      await expect(
+        t.authorize({ ...t.invocation, arguments: { id: 1, name: 'a'.repeat(18000) } }),
+      ).rejects.toMatchObject({ status: 'unavailable' });
+      expect(t.send).toHaveBeenCalledTimes(1);
+    } finally {
+      t.db.close();
+    }
   });
 
   it('reuses pending IDs and atomically consumes a matching approval once', async () => {
@@ -91,12 +137,15 @@ describe('privileged tool approvals', () => {
     }
   });
 
-  it('isolates callers, sessions, changed arguments, and expired requests', async () => {
+  it('isolates callers, changed arguments and expiry while preserving dedicated keys across sessions', async () => {
     const test = setup();
     try {
       const otherCaller = {
         ...test.invocation,
-        subject: { authMethod: 'bearer_key_system' as const, credential: { keyId: 'agent-b' } },
+        subject: {
+          authMethod: 'bearer_key_system' as const,
+          credential: { keyId: 'agent-b', keyName: 'multica-homelab-copilot' },
+        },
       };
       await expect(test.authorize()).rejects.toMatchObject({ status: 'pending' });
       await expect(test.authorize(otherCaller)).rejects.toMatchObject({ status: 'pending' });
@@ -109,31 +158,92 @@ describe('privileged tool approvals', () => {
           arguments: { ...test.invocation.arguments, name: 'different' },
         }),
       ).rejects.toMatchObject({ status: 'pending' });
-      test.advance(10 * 60_000);
+      expect(test.requests[0].requestId).toBe(test.requests[2].requestId);
+      test.advance(72 * 3600_000);
       await expect(test.authorize()).rejects.toMatchObject({ status: 'pending' });
-      expect(new Set(test.requests.map((r) => r.requestId)).size).toBe(5);
+      expect(new Set(test.requests.map((r) => r.requestId)).size).toBe(4);
     } finally {
       test.db.close();
     }
   });
 
-  it('keeps denial terminal and redacts opt-in review arguments', async () => {
-    const test = setup();
+  it('rejects secret-bearing exact arguments and respects signed denial', async () => {
+    const t = setup();
     try {
-      test.setDecision('deny');
-      await expect(test.authorize(test.invocation, true)).rejects.toMatchObject({
-        status: 'denied',
-      });
-      expect(test.requests[0].arguments).toEqual({
-        id: 7,
-        name: 'approved',
-        accessToken: '[REDACTED]',
-      });
-      test.setDecision('allow');
-      await expect(test.authorize()).rejects.toMatchObject({ status: 'denied' });
-      expect(test.send).toHaveBeenCalledTimes(1);
+      await expect(
+        t.authorize({
+          ...t.invocation,
+          arguments: { ...t.invocation.arguments, accessToken: 'synthetic' },
+        }),
+      ).rejects.toMatchObject({ status: 'unavailable' });
+      expect(t.send).not.toHaveBeenCalled();
+      t.setDecision('deny');
+      await expect(t.authorize(t.invocation)).rejects.toMatchObject({ status: 'denied' });
+      expect(t.requests[0].arguments).toEqual(t.invocation.arguments);
     } finally {
-      test.db.close();
+      t.db.close();
+    }
+  });
+
+  it('plans without spending, consumes once after reconnect and retains the old receipt', async () => {
+    const t = setup();
+    try {
+      const plan = () => t.service.review(t.invocation, webhook, secret, 'plan');
+      const { requestId } = await plan();
+      t.advance(23 * 3600000);
+      t.setDecision('allow');
+      const status = () =>
+        t.service.status({ subject: t.invocation.subject, receipt: requestId }, webhook, secret);
+      expect((await status()).decision).toBe('allow');
+      expect((await plan()).requestId).toBe(requestId);
+      await expect(t.authorize({ ...t.invocation, sessionId: 'new-session' })).resolves.toBe(
+        requestId,
+      );
+      await expect(t.authorize()).rejects.toMatchObject({ status: 'consumed' });
+      t.setDecision('pending');
+      expect((await plan()).requestId).not.toBe(requestId);
+      t.setDecision('allow');
+      expect((await status()).decision).toBe('consumed');
+    } finally {
+      t.db.close();
+    }
+  });
+  it('rechecks reusable grants with different arguments and preserves route boundaries', async () => {
+    const t = setup();
+    try {
+      expect(approvalMode(['privileged_tool', 'privileged'])).toBe('exact');
+      expect(approvalMode([' PRIVILEGED_TOOL '])).toBe('tool');
+      const call = { ...t.invocation, mode: 'tool' as const };
+      t.setDecision('allow');
+      const receipt = await t.authorize(call);
+      await expect(t.authorize({ ...call, arguments: { ...call.arguments, id: 9 } })).resolves.toBe(
+        receipt,
+      );
+      expect(t.requests[0].arguments).toBeUndefined();
+      expect(await t.authorize({ ...call, route: 'other' } as typeof call)).not.toBe(receipt);
+      t.setDecision('deny');
+      await expect(t.authorize(call)).rejects.toMatchObject({ status: 'denied' });
+    } finally {
+      t.db.close();
+    }
+  });
+
+  it('rejects an expired grant and sends nothing for a non-system credential', async () => {
+    const t = setup();
+    try {
+      t.setDecision('allow');
+      t.expired();
+      await expect(t.authorize()).rejects.toMatchObject({ status: 'unavailable' });
+      await expect(
+        t.service.authorize(
+          { ...t.invocation, subject: { authMethod: 'anonymous' } },
+          webhook,
+          secret,
+        ),
+      ).rejects.toMatchObject({ status: 'unregistered' });
+      expect(t.send).toHaveBeenCalledTimes(1);
+    } finally {
+      t.db.close();
     }
   });
 
@@ -147,7 +257,7 @@ describe('privileged tool approvals', () => {
     };
     const second = {
       ...first,
-      dispatchContext: { ...first.dispatchContext, traceparent: 'test-trace-b' },
+      dispatchContext: { ...first.dispatchContext, traceparent: 'test-trace-b', target: 'other' },
     };
     try {
       delete process.env.MCPHUB_APPROVAL_DIAGNOSTICS;
@@ -179,15 +289,15 @@ describe('privileged tool approvals', () => {
     }
   });
 
-  it.each(['invalidSignature', 'invalidId'] as const)(
-    'rejects %s and withholds values by default',
+  it.each(['invalidSignature', 'invalidId', 'wrongNonce'] as const)(
+    'rejects %s even for a matching exact request',
     async (failure) => {
       const test = setup();
       try {
         test.setDecision('allow');
         test[failure]();
         await expect(test.authorize()).rejects.toThrow('Invalid approval');
-        expect(test.requests[0].arguments).toBeUndefined();
+        expect(test.requests[0].arguments).toEqual(test.invocation.arguments);
       } finally {
         test.db.close();
       }
