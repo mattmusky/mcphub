@@ -21,7 +21,12 @@ function setup() {
   let wrongId = false;
   let wrongNonce = false;
   let expired = false;
-  const requests: Array<{ requestId: string; keyId: string; arguments?: unknown }> = [];
+  const requests: Array<{
+    requestId: string;
+    keyId: string;
+    keyName?: string;
+    arguments?: unknown;
+  }> = [];
   const send = jest.fn<typeof fetch>(async (_url, init) => {
     const raw = String(init?.body);
     expect(new Headers(init?.headers).get('x-mcphub-approval-signature')).toBe(
@@ -44,7 +49,10 @@ function setup() {
   });
   const service = new PrivilegedApprovalService(db, send, () => time);
   const invocation = {
-    subject: { authMethod: 'bearer_key_system' as const, credential: { keyId: 'agent-a' } },
+    subject: {
+      authMethod: 'bearer_key_system' as const,
+      credential: { keyId: 'agent-a', keyName: 'multica-homelab-copilot' },
+    },
     server: 'scratch',
     serverId: 'scratch-id',
     serverConfig: { url: 'https://scratch.example.test/mcp' },
@@ -77,8 +85,7 @@ function setup() {
     invalidId: () => {
       wrongId = true;
     },
-    authorize: (call = invocation, includeArguments = false) =>
-      service.authorize(call, webhook, secret, includeArguments),
+    authorize: (call = invocation) => service.authorize(call, webhook, secret),
   };
 }
 
@@ -86,6 +93,30 @@ describe('privileged tool approvals', () => {
   it('matches the configured tool tag case-insensitively', () => {
     expect(requiresToolApproval([' billing ', ' Privileged '])).toBe(true);
     expect(requiresToolApproval(['unprivileged'])).toBe(false);
+    expect(approvalMode([' Privileged_Values '])).toBe('exact');
+    expect(approvalMode(['privileged_tool', 'privileged_values'])).toBe('exact');
+  });
+
+  it('sends only authenticated key identity and exact arguments without a toggle', async () => {
+    const t = setup();
+    try {
+      const request = {
+        ...t.invocation,
+        arguments: { id: 4, agentName: 'untrusted', name: 'change' },
+      };
+      await t.service.review(request, webhook, secret, 'plan');
+      expect(t.requests[0]).toMatchObject({
+        keyId: 'agent-a',
+        keyName: 'multica-homelab-copilot',
+        arguments: request.arguments,
+      });
+      await expect(
+        t.authorize({ ...t.invocation, arguments: { id: 1, name: 'a'.repeat(18000) } }),
+      ).rejects.toMatchObject({ status: 'unavailable' });
+      expect(t.send).toHaveBeenCalledTimes(1);
+    } finally {
+      t.db.close();
+    }
   });
 
   it('reuses pending IDs and atomically consumes a matching approval once', async () => {
@@ -111,7 +142,10 @@ describe('privileged tool approvals', () => {
     try {
       const otherCaller = {
         ...test.invocation,
-        subject: { authMethod: 'bearer_key_system' as const, credential: { keyId: 'agent-b' } },
+        subject: {
+          authMethod: 'bearer_key_system' as const,
+          credential: { keyId: 'agent-b', keyName: 'multica-homelab-copilot' },
+        },
       };
       await expect(test.authorize()).rejects.toMatchObject({ status: 'pending' });
       await expect(test.authorize(otherCaller)).rejects.toMatchObject({ status: 'pending' });
@@ -137,14 +171,14 @@ describe('privileged tool approvals', () => {
     const t = setup();
     try {
       await expect(
-        t.authorize(
-          { ...t.invocation, arguments: { ...t.invocation.arguments, accessToken: 'synthetic' } },
-          true,
-        ),
+        t.authorize({
+          ...t.invocation,
+          arguments: { ...t.invocation.arguments, accessToken: 'synthetic' },
+        }),
       ).rejects.toMatchObject({ status: 'unavailable' });
       expect(t.send).not.toHaveBeenCalled();
       t.setDecision('deny');
-      await expect(t.authorize(t.invocation, true)).rejects.toMatchObject({ status: 'denied' });
+      await expect(t.authorize(t.invocation)).rejects.toMatchObject({ status: 'denied' });
       expect(t.requests[0].arguments).toEqual(t.invocation.arguments);
     } finally {
       t.db.close();
@@ -154,7 +188,7 @@ describe('privileged tool approvals', () => {
   it('plans without spending, consumes once after reconnect and retains the old receipt', async () => {
     const t = setup();
     try {
-      const plan = () => t.service.review(t.invocation, webhook, secret, true, 'plan');
+      const plan = () => t.service.review(t.invocation, webhook, secret, 'plan');
       const { requestId } = await plan();
       t.advance(23 * 3600000);
       t.setDecision('allow');
@@ -162,7 +196,7 @@ describe('privileged tool approvals', () => {
         t.service.status({ subject: t.invocation.subject, receipt: requestId }, webhook, secret);
       expect((await status()).decision).toBe('allow');
       expect((await plan()).requestId).toBe(requestId);
-      await expect(t.authorize({ ...t.invocation, sessionId: 'new-session' }, true)).resolves.toBe(
+      await expect(t.authorize({ ...t.invocation, sessionId: 'new-session' })).resolves.toBe(
         requestId,
       );
       await expect(t.authorize()).rejects.toMatchObject({ status: 'consumed' });
@@ -181,10 +215,10 @@ describe('privileged tool approvals', () => {
       expect(approvalMode([' PRIVILEGED_TOOL '])).toBe('tool');
       const call = { ...t.invocation, mode: 'tool' as const };
       t.setDecision('allow');
-      const receipt = await t.authorize(call, true);
-      await expect(
-        t.authorize({ ...call, arguments: { ...call.arguments, id: 9 } }, true),
-      ).resolves.toBe(receipt);
+      const receipt = await t.authorize(call);
+      await expect(t.authorize({ ...call, arguments: { ...call.arguments, id: 9 } })).resolves.toBe(
+        receipt,
+      );
       expect(t.requests[0].arguments).toBeUndefined();
       expect(await t.authorize({ ...call, route: 'other' } as typeof call)).not.toBe(receipt);
       t.setDecision('deny');
@@ -205,7 +239,6 @@ describe('privileged tool approvals', () => {
           { ...t.invocation, subject: { authMethod: 'anonymous' } },
           webhook,
           secret,
-          true,
         ),
       ).rejects.toMatchObject({ status: 'unregistered' });
       expect(t.send).toHaveBeenCalledTimes(1);
@@ -257,14 +290,14 @@ describe('privileged tool approvals', () => {
   });
 
   it.each(['invalidSignature', 'invalidId', 'wrongNonce'] as const)(
-    'rejects %s and withholds values by default',
+    'rejects %s even for a matching exact request',
     async (failure) => {
       const test = setup();
       try {
         test.setDecision('allow');
         test[failure]();
         await expect(test.authorize()).rejects.toThrow('Invalid approval');
-        expect(test.requests[0].arguments).toBeUndefined();
+        expect(test.requests[0].arguments).toEqual(test.invocation.arguments);
       } finally {
         test.db.close();
       }

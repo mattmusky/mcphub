@@ -31,7 +31,9 @@ export const requiresToolApproval = (tags?: readonly string[]): boolean =>
 
 export const approvalMode = (tags?: readonly string[]) => {
   const normalized = tags?.map((tag) => tag.trim().toLowerCase());
-  if (normalized?.includes('privileged')) return 'exact';
+  // Legacy tags stay gated until operators finish migrating existing servers.
+  if (normalized?.includes('privileged_values') || normalized?.includes('privileged'))
+    return 'exact';
   if (normalized?.includes('privileged_tool')) return 'tool';
   return undefined;
 };
@@ -246,10 +248,17 @@ export class PrivilegedApprovalService {
     const keyId = subject.credential?.keyId;
     if (!keyId || subject.authMethod !== 'bearer_key_system')
       throw new ToolApprovalError('unregistered');
+    // Only the authenticated system key supplies the display name. Never use
+    // tool inputs or unverified MCP client metadata for enrollment.
+    const keyName = subject.credential?.keyName?.trim();
     const nonce = randomUUID();
     const body = JSON.stringify({
       version: 2,
       keyId,
+      keyName:
+        keyName && keyName.length <= 100 && maskSecretPatterns(keyName) === keyName
+          ? keyName
+          : undefined,
       requestId,
       nonce,
       sentAt: new Date(this.now()).toISOString(),
@@ -299,7 +308,6 @@ export class PrivilegedApprovalService {
     invocation: ApprovalInvocation,
     url: URL,
     secret: string,
-    includeArguments: boolean,
     operation: 'plan' | 'invoke',
     retry = true,
   ): Promise<Answer> {
@@ -353,12 +361,14 @@ export class PrivilegedApprovalService {
     if (process.env.MCPHUB_APPROVAL_DIAGNOSTICS === 'true')
       logApprovalScope(approval.id, { ...scope, dispatchContext: invocation.dispatchContext });
     if (approval.state !== 'pending') throw new ToolApprovalError(approval.state, approval.id);
-    const preview =
-      mode === 'exact' && (includeArguments || !Object.keys(args).length)
-        ? redactArguments(args)
-        : undefined;
-    if (mode === 'exact' && preview !== undefined && canonicalJson(preview) !== canonicalJson(args))
+    const preview = mode === 'exact' ? redactArguments(args) : undefined;
+    if (
+      mode === 'exact' &&
+      (canonicalJson(preview) !== canonicalJson(args) ||
+        Buffer.byteLength(JSON.stringify(preview)) > MAX_REVIEW_BYTES)
+    ) {
       throw new ToolApprovalError('unavailable');
+    }
     const answer = await this.query(url, secret, subject, approval.id, {
       operation,
       scope: scopeId,
@@ -367,17 +377,13 @@ export class PrivilegedApprovalService {
       route,
       tool,
       reason: invocation.reason ? maskSecretPatterns(invocation.reason).slice(0, 240) : undefined,
-      arguments:
-        preview !== undefined && Buffer.byteLength(JSON.stringify(preview)) <= MAX_REVIEW_BYTES
-          ? preview
-          : undefined,
+      arguments: preview,
     });
     if (answer.decision === 'expired') {
       this.db
         .prepare("DELETE FROM tool_approvals WHERE scope=? AND id=? AND state='pending'")
         .run(scopeId, approval.id);
-      if (operation === 'plan' && retry)
-        return this.review(invocation, url, secret, includeArguments, 'plan', false);
+      if (operation === 'plan' && retry) return this.review(invocation, url, secret, 'plan', false);
     }
     if (operation === 'invoke' && answer.decision === 'allow') {
       const statement =
@@ -392,13 +398,8 @@ export class PrivilegedApprovalService {
     return answer;
   }
 
-  async authorize(
-    invocation: ApprovalInvocation,
-    url: URL,
-    secret: string,
-    includeArguments: boolean,
-  ): Promise<string> {
-    const answer = await this.review(invocation, url, secret, includeArguments, 'invoke');
+  async authorize(invocation: ApprovalInvocation, url: URL, secret: string): Promise<string> {
+    const answer = await this.review(invocation, url, secret, 'invoke');
     if (answer.decision !== 'allow')
       throw new ToolApprovalError(
         answer.decision === 'deny' ? 'denied' : answer.decision,
@@ -425,12 +426,7 @@ const openApprovalService = async () => {
 };
 
 const withApprovalService = async <T>(
-  run: (
-    service: PrivilegedApprovalService,
-    url: URL,
-    secret: string,
-    include: boolean,
-  ) => Promise<T>,
+  run: (service: PrivilegedApprovalService, url: URL, secret: string) => Promise<T>,
 ): Promise<T> => {
   try {
     const secret = process.env.MCPHUB_APPROVAL_SECRET;
@@ -450,12 +446,7 @@ const withApprovalService = async <T>(
       service = undefined;
       throw error;
     });
-    return await run(
-      await service,
-      url,
-      secret,
-      process.env.MCPHUB_APPROVAL_INCLUDE_ARGUMENTS === 'true',
-    );
+    return await run(await service, url, secret);
   } catch (error) {
     if (error instanceof ToolApprovalError) throw error;
     throw new ToolApprovalError('unavailable');
@@ -463,10 +454,8 @@ const withApprovalService = async <T>(
 };
 
 export const authorizePrivilegedTool = (input: ApprovalInvocation) =>
-  withApprovalService((svc, url, secret, include) => svc.authorize(input, url, secret, include));
+  withApprovalService((svc, url, secret) => svc.authorize(input, url, secret));
 export const planApproval = (input: ApprovalInvocation) =>
-  withApprovalService((svc, url, secret, include) =>
-    svc.review(input, url, secret, include, 'plan'),
-  );
+  withApprovalService((svc, url, secret) => svc.review(input, url, secret, 'plan'));
 export const approvalStatus = (input: StatusQuery) =>
   withApprovalService((svc, url, secret) => svc.status(input, url, secret));

@@ -183,7 +183,7 @@ describe('hidden tool parameters', () => {
     process.env.MCPHUB_APPROVAL_WEBHOOK_URL = 'https://example.test';
     try {
       mcpService.setServerInfosForTest([
-        firecrawl({ scrape: { enabled: true, tags: ['privileged'], hiddenParams: ['profile'] } }),
+        firecrawl({ scrape: { enabled: true, tags: ['privileged_values'], hiddenParams: ['profile'] } }),
       ]);
       const listed = await mcpService.handleListToolsRequest({}, {});
       expect(listed.tools.map((t) => t.name)).toEqual(
@@ -271,7 +271,7 @@ describe('hidden tool parameters', () => {
       },
     ],
   ] as const)('gates %s calls on the resolved tool and actual arguments', async (_label, params) => {
-    const tools = { scrape: { enabled: true, hiddenParams: ['profile'], tags: ['privileged'] } };
+    const tools = { scrape: { enabled: true, hiddenParams: ['profile'], tags: ['privileged_values'] } };
     mcpService.setServerInfosForTest([firecrawl(tools)]);
     mockAuthorizePrivilegedTool.mockRejectedValueOnce(
       new ToolApprovalError('pending', 'approval-test'),

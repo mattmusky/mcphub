@@ -112,9 +112,9 @@ See [Docker Setup](https://docs.mcphub.app/configuration/docker-setup) for build
 
 ### Privileged tool approvals (fork)
 
-After normal policy checks, `privileged` requires one approval for the exact arguments. `privileged_tool` allows repeat use with any arguments during a time window. Exact wins if both tags are present. Upgrade the gateway **before** using the new tag. Older versions ignore it.
+After normal policy checks, `privileged_values` sends the exact arguments for one use. Recognized secrets and oversized previews block the request. `privileged_tool` omits argument values and allows repeat use during the approved window. Exact wins if both tags are present. The legacy `privileged` tag still means exact. **Upgrade before changing tags** because older images ignore the new names.
 
-Use a dedicated system bearer key per agent. Register its ID with the approval workflow and restrict the key to the required servers or groups. Jobs sharing a key share matching grants across reconnects. Keep the key value out of the workflow and Slack.
+Use a dedicated system bearer key per agent. Restrict it to the required servers or groups. The approval workflow can enroll dedicated keys named `multica-<agent>` automatically on the first signed request. Enrollment identifies the agent and still requires approval for privileged access. Jobs sharing a key share matching grants across reconnects. Keep the key value out of the workflow and Slack.
 
 Set these on the MCPHub container and keep `/app/data` on a persistent, writable volume. The approval store uses SQLite on a single MCPHub instance.
 
@@ -122,12 +122,11 @@ Set these on the MCPHub container and keep `/app/data` on a persistent, writable
 | --- | --- |
 | `MCPHUB_APPROVAL_WEBHOOK_URL` | HTTPS URL of the approval workflow |
 | `MCPHUB_APPROVAL_SECRET` | Dedicated shared signing secret of at least 32 bytes |
-| `MCPHUB_APPROVAL_INCLUDE_ARGUMENTS` | Set to `true` for exact review of nonempty arguments. Recognized secrets block exact review. Tool-wide requests omit values. |
 | `MCPHUB_APPROVAL_DIAGNOSTICS` | Set to `true` temporarily to log per-process fingerprints for comparing approval retries. The log includes the approval ID and known metadata field names. It omits raw arguments, configuration, and credential values. |
 
 Call `mcphub_request_access` on the target route with a reason and up to 20 items, e.g. `{"reason":"Check metrics","items":[{"tool":"search_docs","arguments":{"query":"histograms"}}]}`. Check `mcphub_request_status` with `{"requestIds":["<receipt>"]}`. Neither operation dispatches tools. Unplanned tagged calls can also return pending. After approval, invoke the tool normally on the same route. A consumed exact call needs a fresh explicit request. Staged references and unreviewable exact requests are blocked.
 
-The version 2 webhook receives a verified key ID, a receipt, a fresh nonce and an operation (`plan`, `status` or `invoke`). Verify HMAC-SHA256 in `X-MCPHub-Approval-Signature` using lowercase hex over `mcphub-approval-request-v1\n` plus the raw body. Sign the response the same way with `mcphub-approval-response-v1\n`. Use a single newline in each prefix. Echo the request ID and nonce within four seconds, e.g. `{"requestId":"…","nonce":"…","decision":"pending"}`. Other decisions are `unregistered`, `deny`, `expired` and `allow`. An allow requires `until` in epoch milliseconds within 24 hours. The gateway checks each use, atomically consumes exact approvals before dispatch and blocks on errors.
+The version 2 webhook receives a verified key ID and key name, a receipt, a fresh nonce and an operation (`plan`, `status` or `invoke`). Verify HMAC-SHA256 in `X-MCPHub-Approval-Signature` using lowercase hex over `mcphub-approval-request-v1\n` plus the raw body. Sign the response the same way with `mcphub-approval-response-v1\n`. Use a single newline in each prefix. Echo the request ID and nonce within four seconds, e.g. `{"requestId":"…","nonce":"…","decision":"pending"}`. Other decisions are `unregistered`, `deny`, `expired` and `allow`. An allow requires `until` in epoch milliseconds within 24 hours. The gateway checks each use, atomically consumes exact approvals before dispatch and blocks on errors.
 
 GitHub Actions publishes public amd64 images to `ghcr.io/mattmusky/mcphub`. Branch pushes publish `sha-<full commit SHA>`, and the default branch also updates `latest`. The Docker host can pull these images without registry credentials.
 
