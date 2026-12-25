@@ -51,6 +51,7 @@ import { resolveAuthorizationSubject } from './authorization/index.js';
 import {
   authorizePrivilegedTool,
   approvalMode,
+  describeApproval,
   planApproval,
   approvalStatus,
   ToolApprovalError,
@@ -474,7 +475,10 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
           );
           return {
             ...applyHiddenParams(tool, toolConfig),
-            description: resolveDescriptionOverride(tool.description, toolConfig),
+            description: describeApproval(
+              resolveDescriptionOverride(tool.description, toolConfig),
+              toolConfig?.tags,
+            ),
           };
         });
 

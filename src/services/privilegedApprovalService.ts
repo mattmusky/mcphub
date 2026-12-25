@@ -29,6 +29,12 @@ const diagnosticDispatchFields = new Set([
 export const requiresToolApproval = (tags?: readonly string[]): boolean =>
   approvalMode(tags) !== undefined;
 
+// Add the cue only when presenting tools. Keep stored descriptions and embeddings unchanged.
+export const describeApproval = (description: string, tags?: readonly string[]): string => {
+  if (!requiresToolApproval(tags) || /^Requires approval:/i.test(description)) return description;
+  return description ? `Requires approval: ${description}` : 'Requires approval:';
+};
+
 export const approvalMode = (tags?: readonly string[]) => {
   const normalized = tags?.map((tag) => tag.trim().toLowerCase());
   // Legacy tags stay gated until operators finish migrating existing servers.

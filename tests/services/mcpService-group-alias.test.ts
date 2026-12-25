@@ -367,6 +367,23 @@ describe('mcpService group server alias', () => {
     });
   });
 
+  it('shows tool approvals after resolving overrides and drops the cue when untagged', async () => {
+    const config = { description: 'Retrieve a page', tags: ['privileged_tool'] };
+    mockServerDao.findById.mockResolvedValue({
+      name: 'u17__fetch',
+      enabled: true,
+      tools: { fetch_url: config },
+      prompts: {},
+      resources: {},
+    });
+    const list = async () =>
+      (await handleListToolsRequest({}, { sessionId: 'team-session' })).tools[0].description;
+    expect(await list()).toBe('Requires approval: Retrieve a page');
+    expect(config.description).toBe('Retrieve a page');
+    config.tags = [];
+    expect(await list()).toBe('Retrieve a page');
+  });
+
   it('exposes group tools and prompts with the group server alias', async () => {
     const tools = await handleListToolsRequest({}, { sessionId: 'team-session' });
     const prompts = await handleListPromptsRequest({}, { sessionId: 'team-session' });
