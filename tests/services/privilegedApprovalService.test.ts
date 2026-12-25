@@ -5,6 +5,7 @@ import {
   PrivilegedApprovalService,
   requiresToolApproval,
   approvalMode,
+  describeApproval,
 } from '../../src/services/privilegedApprovalService.js';
 import { logger } from '../../src/utils/logger.js';
 
@@ -90,6 +91,14 @@ function setup() {
 }
 
 describe('privileged tool approvals', () => {
+  it('adds a single approval cue only for gated descriptions', () => {
+    const cue = 'Requires approval:';
+    expect(describeApproval('', ['privileged_tool'])).toBe(cue);
+    expect(describeApproval('Read', [' Privileged_Values '])).toBe(`${cue} Read`);
+    expect(describeApproval(`${cue} Save`, ['privileged_tool'])).toBe(`${cue} Save`);
+    expect(describeApproval('Read', ['unprivileged'])).toBe('Read');
+  });
+
   it('matches the configured tool tag case-insensitively', () => {
     expect(requiresToolApproval([' billing ', ' Privileged '])).toBe(true);
     expect(requiresToolApproval(['unprivileged'])).toBe(false);

@@ -94,6 +94,48 @@ describe('smartRoutingService group server alias', () => {
     );
   });
 
+  it.each([true, false])(
+    'labels approvals in search and describe (progressive=%s)',
+    async (progressiveDisclosure) => {
+      mockGetSmartRoutingConfig.mockResolvedValue({ progressiveDisclosure });
+      mockFindById.mockResolvedValue({
+        name: 'u17__fetch',
+        tools: { 'u17__fetch::fetch_url': { tags: ['privileged_tool'] } },
+      });
+      const search = await handleSearchToolsRequest('fetch', 10, 'smart-session');
+      const hit = JSON.parse(search.content[0].text).tools[0];
+      expect(hit.description).toBe('Requires approval: Fetch a URL');
+      const detail = await handleDescribeToolRequest(hit.name, 'smart-session');
+      expect(JSON.parse(detail.content[0].text).tool.description).toBe(hit.description);
+      expect(fetchTool.description).toBe('Fetch a URL');
+    },
+  );
+
+  it('labels stored search hits without a live tool definition', async () => {
+    mockFindById.mockResolvedValue({
+      name: 'u17__fetch',
+      tools: { 'u17__fetch::cached': { tags: ['privileged_tool'] } },
+    });
+    mockSearchToolsByVector.mockResolvedValue([
+      {
+        serverName: 'u17__fetch',
+        toolName: 'u17__fetch::cached',
+        description: 'Fetch cached page',
+        similarity: 0.95,
+      },
+    ]);
+    const search = await handleSearchToolsRequest('fetch', 10, 'smart-session');
+    expect(JSON.parse(search.content[0].text).tools[0].description).toBe(
+      'Requires approval: Fetch cached page',
+    );
+  });
+
+  it('ignores server-level tags when indicating tool approval', async () => {
+    mockFindById.mockResolvedValue({ name: 'u17__fetch', tags: ['privileged_tool'], tools: {} });
+    const search = await handleSearchToolsRequest('fetch', 10, 'smart-session');
+    expect(JSON.parse(search.content[0].text).tools[0].description).toBe('Fetch a URL');
+  });
+
   it('returns aliased tool names and server names for smart group search results', async () => {
     const result = await handleSearchToolsRequest('fetch', 10, 'smart-session');
     const payload = JSON.parse(result.content[0].text);

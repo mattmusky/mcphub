@@ -1,4 +1,5 @@
 import { getToolPolicy } from './toolPolicyService.js';
+import { describeApproval } from './privilegedApprovalService.js';
 import type { AuthorizationRouteKind } from './authorization/types.js';
 /**
  * Smart Routing Service
@@ -1195,13 +1196,17 @@ export const handleSearchToolsRequest = async (
             }
 
             const tagsField = effectiveTags.length > 0 ? { tags: effectiveTags } : {};
+            const description = describeApproval(
+              toolConfig?.description || actualTool.description,
+              toolConfig?.tags,
+            );
 
             // Return the actual tool info from serverInfos with custom description
             if (progressiveDisclosure) {
               // Progressive disclosure: return only name and description
               return {
                 name: actualTool.name,
-                description: toolConfig?.description || actualTool.description,
+                description,
                 serverName: result.serverName,
                 ...tagsField,
               };
@@ -1210,7 +1215,7 @@ export const handleSearchToolsRequest = async (
               return {
                 ...buildModelFacingTool(
                   applyHiddenParams(actualTool, toolConfig),
-                  toolConfig?.description || actualTool.description,
+                  description,
                   result.serverName,
                   toolDefinitionFields,
                 ),
@@ -1236,11 +1241,12 @@ export const handleSearchToolsRequest = async (
         return null;
       }
       const fallbackTagsField = fallbackTags.length > 0 ? { tags: fallbackTags } : {};
+      const description = describeApproval(result.description || '', fallbackToolConfig?.tags);
 
       if (progressiveDisclosure) {
         return {
           name: result.toolName,
-          description: result.description || '',
+          description,
           serverName: result.serverName,
           ...fallbackTagsField,
         };
@@ -1249,7 +1255,7 @@ export const handleSearchToolsRequest = async (
           ...applyHiddenParams(
             {
               name: result.toolName,
-              description: result.description || '',
+              description,
               inputSchema: cleanInputSchema(result.inputSchema || {}),
               serverName: result.serverName,
             },
@@ -1484,7 +1490,7 @@ export const handleDescribeToolRequest = async (
     const projectedName = projectNameForGroup(tool.name, serverInfo.name, serverConfigsByName);
     const modelFacingTool = buildModelFacingTool(
       applyHiddenParams(tool, toolConfig),
-      toolConfig?.description || tool.description,
+      describeApproval(toolConfig?.description || tool.description, toolConfig?.tags),
       getExposedServerName(serverInfo.name, serverConfigsByName.get(serverInfo.name)),
       toolDefinitionFields ?? DEFAULT_TOOL_DEFINITION_FIELDS,
     );
