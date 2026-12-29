@@ -2,10 +2,10 @@ import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { getDataDir } from '../utils/dataDir.js';
-import { isReplicaMode } from '../utils/replicaMode.js';
-import { isSensitiveKey, logger, maskSecretPatterns } from '../utils/logger.js';
-import type { AuthorizationSubject } from './authorization/types.js';
+import { getDataDir } from '../../utils/dataDir.js';
+import { isReplicaMode } from '../../utils/replicaMode.js';
+import { isSensitiveKey, logger, maskSecretPatterns } from '../../utils/logger.js';
+import type { AuthorizationSubject } from '../authorization/types.js';
 
 const APPROVAL_TTL_MS = 72 * 3600_000;
 const WEBHOOK_TIMEOUT_MS = 4_000;
@@ -81,6 +81,10 @@ export interface ApprovalInvocation {
 }
 
 export class ToolApprovalError extends Error {
+  get receipt() {
+    return { status: this.status, requestId: this.approvalId, requestNumber: this.requestNumber };
+  }
+
   constructor(
     public readonly status:
       | 'pending'

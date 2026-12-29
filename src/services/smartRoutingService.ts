@@ -1,5 +1,5 @@
 import { getToolPolicy } from './toolPolicyService.js';
-import { describeApproval } from './privilegedApprovalService.js';
+import { describeApproval } from './approvals/service.js';
 import type { AuthorizationRouteKind } from './authorization/types.js';
 /**
  * Smart Routing Service

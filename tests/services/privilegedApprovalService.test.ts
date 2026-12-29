@@ -6,7 +6,7 @@ import {
   requiresToolApproval,
   approvalMode,
   describeApproval,
-} from '../../src/services/privilegedApprovalService.js';
+} from '../../src/services/approvals/service.js';
 import { logger } from '../../src/utils/logger.js';
 
 const secret = 'test-key-for-privileged-approval-checks';
