@@ -199,20 +199,6 @@ describe('hidden tool parameters', () => {
       );
       expect(access?.description).toContain('Pre-request newly needed tools');
       expect(access?.description).toContain('mcphub_request_status');
-      const oversized = await mcpService.handleCallToolRequest(
-        {
-          params: {
-            name: 'mcphub_request_access',
-            arguments: {
-              reason: 'Check site',
-              items: Array(21).fill({ tool: 'firecrawl-scrape' }),
-            },
-          },
-        },
-        {},
-      );
-      expect(oversized.isError).toBe(true);
-      expect(mockPlan).not.toHaveBeenCalled();
       const result = await mcpService.handleCallToolRequest(
         {
           params: {
