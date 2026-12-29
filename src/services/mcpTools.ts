@@ -53,10 +53,14 @@ import {
   authorizePrivilegedTool,
   approvalMode,
   describeApproval,
-  planApproval,
-  approvalStatus,
   ToolApprovalError,
 } from './privilegedApprovalService.js';
+import {
+  approvalTools,
+  approvalsEnabled,
+  handleApprovalBatch,
+  isApprovalTool,
+} from './approvalTools.js';
 import { setMetricsServer } from './metricsService.js';
 import { getActivityLoggingService } from './activityLoggingService.js';
 import { RequestContextService } from './requestContextService.js';
@@ -567,55 +571,12 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
     );
   };
 
-  const approvalTools: Tool[] = [
-    {
-      name: 'mcphub_request_access',
-      description:
-        'Discover first. Before use, batch all needed privileged tools on this route (up to 20) with one shared reason. Use listed names and include exact arguments for one-use approvals. Pre-request newly needed tools the same way. Keep returned requestIds and check mcphub_request_status instead of resubmitting. After allow, invoke normally on this route without IDs.',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          reason: {
-            type: 'string',
-            description: 'Explain the goal and intended changes to the reviewer. Omit secrets.',
-            minLength: 1,
-            maxLength: 240,
-          },
-          items: {
-            type: 'array',
-            minItems: 1,
-            maxItems: 20,
-            items: {
-              type: 'object',
-              properties: { tool: { type: 'string' }, arguments: { type: 'object' } },
-              required: ['tool'],
-            },
-          },
-        },
-        required: ['items', 'reason'],
-      },
-    },
-    {
-      name: 'mcphub_request_status',
-      description:
-        'Check unchanged receipt IDs from mcphub_request_access. Report the Slack requestNumber when available. Wait while pending. Stop on denial. This check never consumes a grant.',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          requestIds: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 20 },
-        },
-        required: ['requestIds'],
-      },
-    },
-  ];
-  const batchEnabled = () => Boolean(process.env.MCPHUB_APPROVAL_WEBHOOK_URL);
-  const managementName = (name: string) => approvalTools.some((t) => t.name === name);
   const handleListToolsRequestImpl = async (_: any, extra: any) => {
     const result = await listRouteTools(_, extra);
-    if (!batchEnabled()) return result;
+    if (!approvalsEnabled()) return result;
     return {
       ...result,
-      tools: [...result.tools.filter((t) => !managementName(t.name)), ...approvalTools],
+      tools: [...result.tools.filter((t) => !isApprovalTool(t.name)), ...approvalTools],
     };
   };
 
@@ -964,38 +925,14 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
         };
       };
 
-      if (batchEnabled() && managementName(request.params.name)) {
+      if (approvalsEnabled() && isApprovalTool(request.params.name)) {
         approvalRequired = true;
-        const status = request.params.name === 'mcphub_request_status';
-        const input = request.params.arguments;
-        const items = status ? input?.requestIds : input?.items;
-        if (
-          !Array.isArray(items) ||
-          !items.length ||
-          items.length > 20 ||
-          (!status &&
-            (typeof input.reason !== 'string' || !input.reason.trim() || input.reason.length > 240))
-        )
-          throw new Error('Expected 1–20 items and a job reason for new requests');
-        const subject = resolveAuthorizationSubject();
-        const results = [];
-        for (const item of items) {
-          try {
-            if (status) {
-              if (typeof item !== 'string') throw new Error('Invalid receipt');
-              results.push(await approvalStatus({ subject, receipt: item }));
-              continue;
-            }
-            const args = item?.arguments ?? {};
-            if (
-              typeof item?.tool !== 'string' ||
-              managementName(item.tool) ||
-              typeof args !== 'object' ||
-              Array.isArray(args) ||
-              containsStagingRef(args)
-            )
-              throw new Error('Invalid plan');
-            const { serverInfo: info, tool } = await resolveRegularTool(item.tool);
+        return await handleApprovalBatch(
+          request.params.name,
+          request.params.arguments,
+          resolveAuthorizationSubject(),
+          async (requestedTool, args) => {
+            const { serverInfo: info, tool } = await resolveRegularTool(requestedTool);
             if (!info || !tool) throw new Error('Unavailable');
             assertToolAvailableForRoute(tool, appsRouteContext);
             const name = normalizeToolNameForServer(info.name, tool.name);
@@ -1006,20 +943,15 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
                 : policy.authorize(info.name, name);
             if (decision.decision === 'deny') throw new Error('Unavailable');
             const mode = approvalMode(getServerToolConfig(info, tool)?.tags);
-            if (!mode) {
-              results.push({ tool: item.tool, decision: 'not_required' });
-              continue;
-            }
+            if (!mode) return undefined;
             const headers = info.openApiClient
               ? httpHeaders(info.config?.openapi?.passthroughHeaders)
               : info.graphqlClient
                 ? httpHeaders(info.config?.graphql?.passthroughHeaders)
                 : mcpHeaders(info);
-            const response = await planApproval({
+            return {
               dispatchContext: { headers },
-              subject,
               mode,
-              reason: input.reason,
               server: info.name,
               serverConfig: info.config,
               serverId: policy.serverId(info.name),
@@ -1027,15 +959,9 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
               route: group,
               groupId: policy.groupId,
               arguments: withoutHiddenArguments(info, name, args),
-            });
-            results.push({ tool: item.tool, mode, ...response });
-          } catch (error) {
-            results.push({
-              decision: error instanceof ToolApprovalError ? error.status : 'unavailable',
-            });
-          }
-        }
-        return { content: [{ type: 'text' as const, text: JSON.stringify(results) }] };
+            };
+          },
+        );
       }
       const lookupRoute = getGroupLookupName(group);
       // Direct routes own their listed raw names, even when a tool is disabled.
