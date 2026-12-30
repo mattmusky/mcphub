@@ -8,7 +8,10 @@ import { normalizeCodeModeConfig, type ResolvedCodeModeConfig } from './codeMode
 const SEARCH_PREFIX =
   "This server exposes tools from many MCP servers behind search. When you need a capability and don't know which tool provides it, call search_tools with a short description of the task";
 
-export const SMART_ROUTING_INSTRUCTION = `${SEARCH_PREFIX}, then call_tool with the exact tool name from the results and the arguments its schema asks for.`;
+const APPROVAL_HINT =
+  'For gated tools first use mcphub_request_access and wait for allow via mcphub_request_status. Pass the returned task to call_tool.';
+
+export const SMART_ROUTING_INSTRUCTION = `${SEARCH_PREFIX}. ${APPROVAL_HINT} Use call_tool with the exact tool name from the results and the arguments its schema asks for.`;
 
 // describe_tool exists exactly when search hits can come back without an
 // inputSchema (see buildSmartRoutingMetaTools): always under progressive
@@ -18,7 +21,7 @@ export const buildSearchInstruction = (
   fullSchemaTopN: number | undefined,
 ): string => {
   if (progressiveDisclosure) {
-    return `${SEARCH_PREFIX}. Results carry no parameter schema: call describe_tool on the tool you pick to get it, then call_tool with the exact tool name and the arguments that schema asks for.`;
+    return `${SEARCH_PREFIX}. Results carry no parameter schema: call describe_tool on the tool you pick to get it. ${APPROVAL_HINT} Use call_tool with the exact tool name and the arguments that schema asks for.`;
   }
   if (fullSchemaTopN !== undefined) {
     return `${SMART_ROUTING_INSTRUCTION} If the result you pick has no inputSchema, call describe_tool on it first to get one.`;

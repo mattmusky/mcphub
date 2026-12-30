@@ -112,36 +112,17 @@ See [Docker Setup](https://docs.mcphub.app/configuration/docker-setup) for build
 
 ### Privileged tool approvals (fork)
 
-After normal policy checks, `privileged_values` sends the exact arguments for one use. Recognized secrets and oversized previews block the request. `privileged_tool` omits argument values and allows repeat use during the approved window. Exact wins if both tags are present. The legacy `privileged` tag still means exact. **Upgrade before changing tags** because older images ignore the new names.
+Use a dedicated system bearer key per agent. Configure `MCPHUB_APPROVAL_WEBHOOK_URL` (HTTPS) and `MCPHUB_APPROVAL_SECRET` (at least 32 bytes). Deploy the matching v3 workflow before enabling this build. No local approval database is needed.
 
-Use a dedicated system bearer key per agent. Restrict it to the required servers or groups. The approval workflow can enroll dedicated keys named `multica-<agent>` automatically on the first signed request. Enrollment identifies the agent and still requires approval for privileged access. Jobs sharing a key share matching grants across reconnects. Keep the key value out of the workflow and Slack.
+Discover tools, then call `mcphub_request_access` with a reason and a unique task or ticket. For `privileged_tool` provide the tool name only. For `privileged_values` or legacy `privileged` include exact arguments for one use. Exact takes precedence.
 
-Set these on the MCPHub container and keep `/app/data` on a persistent, writable volume. The approval store uses SQLite on a single MCPHub instance.
+```json
+{"task":"LAB-42","reason":"Check dashboard alerts","items":[{"tool":"check_alert","arguments":{"id":42}}]}
+```
 
-| Variable | Purpose |
-| --- | --- |
-| `MCPHUB_APPROVAL_WEBHOOK_URL` | HTTPS URL of the approval workflow |
-| `MCPHUB_APPROVAL_SECRET` | Dedicated shared signing secret of at least 32 bytes |
-| `MCPHUB_APPROVAL_DIAGNOSTICS` | Set to `true` temporarily to log per-process fingerprints for comparing approval retries. The log includes the approval ID and known metadata field names. It omits raw arguments, configuration, and credential values. |
+Poll `mcphub_request_status` with `requestIds` while pending. Stop on denial. After allow, pass the returned task (generated if omitted) alongside `toolName` in `call_tool`, or as `_meta.mcphubTask` on direct MCP calls. Keep it outside business arguments. A call alone cannot request access. Check the outcome before retrying a timed-out write.
 
-Discover the privileged tools needed for the job first. Call `mcphub_request_access` once per route for up to 20 tools with a shared justification. For example, `{"reason":"Update the service dashboard and check its alerts","items":[{"tool":"update_dashboard"},{"tool":"check_alert","arguments":{"id":42}}]}`. Include exact arguments for one-use tools. Pre-request any additional tools before using them.
-
-Keep each returned `requestId` unchanged and check `mcphub_request_status` with `{"requestIds":["<receipt>"]}`. Report the shared Slack `requestNumber` once available. Wait for `allow`, then call the tool normally on the same route without adding a receipt to its arguments. Neither management tool dispatches calls. A consumed exact call needs a fresh explicit request. Staged references and unreviewable exact requests are blocked.
-
-Approvals bind the agent, route, server configuration, forwarded headers and tool. Gated MCP calls forward only progress, trace, session and Codex turn metadata. Send business inputs as tool arguments. Per-call IDs and other custom metadata are omitted from these upstream calls.
-
-The version 2 webhook receives a verified key ID and key name, a receipt, a fresh nonce and an operation (`plan`, `status` or `invoke`). Verify HMAC-SHA256 in `X-MCPHub-Approval-Signature` using lowercase hex over `mcphub-approval-request-v1\n` plus the raw body. Sign the response the same way with `mcphub-approval-response-v1\n`. Use a single newline in each prefix. Echo the request ID and nonce within four seconds, e.g. `{"requestId":"…","nonce":"…","decision":"pending"}`. A signed response can include the positive integer `requestNumber` of the posted Slack card. Other decisions are `unregistered`, `deny`, `expired` and `allow`. An allow requires `until` in epoch milliseconds within 24 hours. The gateway checks each use, atomically consumes exact approvals before dispatch and blocks on errors.
-
-GitHub Actions publishes public amd64 images to `ghcr.io/mattmusky/mcphub`. Branch pushes publish `sha-<full commit SHA>`, and the default branch also updates `latest`. The Docker host can pull these images without registry credentials.
-
-#### Checking approvals after an upstream upgrade
-
-Keep the fork-specific logic in `src/services/approvals/`. The tool schemas and batch validation live in `tools.ts`, the shared plan and dispatch checks in `dispatch.ts`, and the signed webhook and local receipt store in `service.ts`. Check these integration points when resolving upstream changes.
-
-- `mcpTools.ts` and `smartRoutingService.ts` expose the approval tools and descriptions. Resolve the actual target and check normal policy before requesting or using a grant.
-- `mcpTools.ts` checks OpenAPI and GraphQL arguments before dispatch. `mcpService.ts` runs the MCP callback on the final copy after hidden parameters are removed. Keep automatic retries disabled for approved calls.
-
-Run `pnpm exec jest --runInBand tests/services/{approvalTools,privilegedApprovalService,mcpService-hidden-params,mcpService-group-alias,smartRoutingService-alias}.test.ts` in Bash to check both direct and smart routes.
+The workflow receives signed JSON for plan, status and invoke. It owns review limits, secret handling, matching, expiry and consumption. Exact arguments reach the webhook unfiltered after hidden parameters are removed. Avoid secrets in inputs and disable execution payload logging. Bindings cover key ID, task, route, server, tool, mode and exact arguments where applicable. Use separate keys or routes for different tenant contexts.
 
 ### One-Click Deploy
 

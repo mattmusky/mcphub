@@ -47,9 +47,14 @@ import {
   ToolCallBlockedError,
 } from '../middlewares/toolCallGuard.js';
 import { getToolPolicy } from './toolPolicyService.js';
-import { describeApproval, ToolApprovalError } from './approvals/service.js';
-import { withApprovalTools, isApprovalRequest, handleApprovalBatch } from './approvals/tools.js';
-import { createApprovalGate } from './approvals/dispatch.js';
+import { ToolApprovalError } from './approvalWebhook.js';
+import {
+  describeApproval,
+  withApprovalTools,
+  isApprovalRequest,
+  handleApprovalBatch,
+  createApprovalGate,
+} from './approvalGate.js';
 import { setMetricsServer } from './metricsService.js';
 import { getActivityLoggingService } from './activityLoggingService.js';
 import { RequestContextService } from './requestContextService.js';
@@ -822,7 +827,10 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
     const approvalGate = createApprovalGate({
       group,
       tags: (info, tool) => getServerToolConfig(info, tool)?.tags,
-      httpHeaders,
+      task:
+        request.params.name === 'call_tool'
+          ? request.params.arguments?.task
+          : request.params._meta?.mcphubTask,
       withoutHiddenArguments,
       onRequired: () => {
         approvalRequired = true;
@@ -868,7 +876,7 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
           const name = normalizeToolNameForServer(info.name, tool.name);
           const policy = await checkToolPolicy(info.name, name);
           if (policy.decision === 'deny') throw new Error('Unavailable');
-          return approvalGate.plan(info, tool, name, args, policy);
+          return approvalGate.plan(info, tool, name, args);
         });
       }
       const lookupRoute = getGroupLookupName(group);
@@ -1213,8 +1221,6 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
             tool,
             cleanToolName,
             finalArgs,
-            passthroughHeaders,
-            stateId,
           );
           const result = await openApiClient.callTool(
             cleanToolName,
@@ -1286,13 +1292,7 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
           await reserveHostedIfNeeded(targetServerInfo.name, cleanToolName);
           const result = await targetServerInfo.graphqlClient.callTool(
             cleanToolName,
-            await preparedHttpArguments(
-              targetServerInfo,
-              tool,
-              cleanToolName,
-              finalArgs,
-              passthroughHeaders,
-            ),
+            await preparedHttpArguments(targetServerInfo, tool, cleanToolName, finalArgs),
             passthroughHeaders,
           );
           await settleHostedIfNeeded({
@@ -1508,14 +1508,7 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
         }
 
         await reserveHostedIfNeeded(serverInfo.name, cleanToolName);
-        const prepared = await preparedHttpArguments(
-          serverInfo,
-          tool,
-          cleanToolName,
-          finalArgs,
-          passthroughHeaders,
-          stateId,
-        );
+        const prepared = await preparedHttpArguments(serverInfo, tool, cleanToolName, finalArgs);
         const result = await openApiClient.callTool(
           cleanToolName,
           prepared,
@@ -1583,7 +1576,7 @@ export const createToolHandlers = (dependencies: ToolRoutingDependencies) => {
         await reserveHostedIfNeeded(serverInfo.name, cleanToolName);
         const result = await serverInfo.graphqlClient.callTool(
           cleanToolName,
-          await preparedHttpArguments(serverInfo, tool, cleanToolName, finalArgs, passthroughHeaders),
+          await preparedHttpArguments(serverInfo, tool, cleanToolName, finalArgs),
           passthroughHeaders,
         );
         await settleHostedIfNeeded({
