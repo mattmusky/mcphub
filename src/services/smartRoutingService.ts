@@ -1,5 +1,5 @@
 import { getToolPolicy } from './toolPolicyService.js';
-import { describeApproval } from './approvals/service.js';
+import { approvalMode, describeApproval } from './approvalGate.js';
 import type { AuthorizationRouteKind } from './authorization/types.js';
 /**
  * Smart Routing Service
@@ -407,7 +407,7 @@ export const buildSmartRoutingMetaTools = (
 
 For optimal results, use specific queries matching your exact needs. Call this tool multiple times with different queries for different parts of complex tasks. Example queries: "image generation tools", "code review tools", "data analysis", "translation capabilities", etc. Results are sorted by relevance using vector similarity.
 
-Workflow: search_tools → describe_tool (for parameter details) → call_tool (to execute)
+Workflow: search_tools → describe_tool (for parameter details) → if gated, mcphub_request_access and wait for allow → call_tool (to execute)
 
 Available servers: ${serversList}${availableTagsSection}`,
         inputSchema: searchToolsInputSchema,
@@ -419,7 +419,7 @@ Available servers: ${serversList}${availableTagsSection}`,
       {
         name: 'describe_tool',
         description:
-          'STEP 2 of 3: Use this tool AFTER search_tools to get the full parameter schema for a specific tool. This provides the complete inputSchema needed to correctly invoke the tool with call_tool.\n\nWorkflow: search_tools → describe_tool → call_tool',
+          'STEP 2 of 3: Use this tool AFTER search_tools to get the full parameter schema for a specific tool. This provides the complete inputSchema needed to correctly invoke the tool with call_tool.\n\nWorkflow: search_tools → describe_tool → if gated, mcphub_request_access and wait for allow → call_tool',
         inputSchema: describeToolInputSchema,
         annotations: {
           title: 'Describe Tool',
@@ -429,13 +429,17 @@ Available servers: ${serversList}${availableTagsSection}`,
       {
         name: 'call_tool',
         description:
-          "STEP 3 of 3: Use this tool AFTER describe_tool to actually execute/invoke any tool you found. This is the execution step.\n\nWorkflow: search_tools → describe_tool → call_tool with the chosen tool name and required arguments.\n\nIMPORTANT: Always use describe_tool first to get the tool's inputSchema before invoking to ensure you provide the correct arguments.",
+          "STEP 3 of 3: Use this tool AFTER describe_tool to actually execute/invoke any tool you found. This is the execution step.\n\nWorkflow: search_tools → describe_tool → if gated, mcphub_request_access and wait for allow → call_tool with the chosen tool name and required arguments.\n\nIMPORTANT: Always use describe_tool first to get the tool's inputSchema before invoking to ensure you provide the correct arguments.",
         inputSchema: {
           type: 'object',
           properties: {
             toolName: {
               type: 'string',
               description: 'The exact name of the tool to invoke (from search_tools results)',
+            },
+            task: {
+              type: 'string',
+              description: 'For gated tools, reuse the task returned by mcphub_request_access.',
             },
             arguments: {
               type: 'object',
@@ -459,11 +463,11 @@ Available servers: ${serversList}${availableTagsSection}`,
     tools.push(
       {
         name: 'search_tools',
-        description: `STEP 1 of 2: Use this tool FIRST to discover and search for relevant tools across ${scopeDescription}. This tool and call_tool work together as a two-step process: 1) search_tools to find what you need, 2) call_tool to execute it.
+        description: `STEP 1 of 2: Use this tool FIRST to discover and search for relevant tools across ${scopeDescription}. Check approval requirements before using call_tool.
 
 For optimal results, use specific queries matching your exact needs. Call this tool multiple times with different queries for different parts of complex tasks. Example queries: "image generation tools", "code review tools", "data analysis", "translation capabilities", etc. Results are sorted by relevance using vector similarity.
 
-After finding relevant tools, you MUST use the call_tool to actually execute them. The search_tools only finds tools - it doesn't execute them.${schemaNote}
+For gated tools, use mcphub_request_access and wait for allow before call_tool. The search_tools only finds tools - it doesn't execute them.${schemaNote}
 
 Available servers: ${serversList}${availableTagsSection}`,
         inputSchema: searchToolsInputSchema,
@@ -489,13 +493,17 @@ Available servers: ${serversList}${availableTagsSection}`,
       {
         name: 'call_tool',
         description:
-          "STEP 2 of 2: Use this tool AFTER search_tools to actually execute/invoke any tool you found. This is the execution step - search_tools finds tools, call_tool runs them.\n\nWorkflow: search_tools → examine results → call_tool with the chosen tool name and required arguments.\n\nIMPORTANT: Always check the tool's inputSchema from search_tools results before invoking to ensure you provide the correct arguments. The search results will show you exactly what parameters each tool expects.",
+          "STEP 2 of 2: Use this tool AFTER search_tools to actually execute/invoke any tool you found. This is the execution step - search_tools finds tools, call_tool runs them.\n\nWorkflow: search_tools → examine results → if gated, mcphub_request_access and wait for allow → call_tool with the chosen tool name and required arguments.\n\nIMPORTANT: Always check the tool's inputSchema from search_tools results before invoking to ensure you provide the correct arguments. The search results will show you exactly what parameters each tool expects.",
         inputSchema: {
           type: 'object',
           properties: {
             toolName: {
               type: 'string',
               description: 'The exact name of the tool to invoke (from search_tools results)',
+            },
+            task: {
+              type: 'string',
+              description: 'For gated tools, reuse the task returned by mcphub_request_access.',
             },
             arguments: {
               type: 'object',
@@ -1195,7 +1203,7 @@ export const handleSearchToolsRequest = async (
               return null;
             }
 
-            const tagsField = effectiveTags.length > 0 ? { tags: effectiveTags } : {};
+            const tagsField = effectiveTags.length > 0 ? { tags: effectiveTags, approval: approvalMode(toolConfig?.tags) } : {};
             const description = describeApproval(
               toolConfig?.description || actualTool.description,
               toolConfig?.tags,
@@ -1240,7 +1248,7 @@ export const handleSearchToolsRequest = async (
       ) {
         return null;
       }
-      const fallbackTagsField = fallbackTags.length > 0 ? { tags: fallbackTags } : {};
+      const fallbackTagsField = fallbackTags.length > 0 ? { tags: fallbackTags, approval: approvalMode(fallbackToolConfig?.tags) } : {};
       const description = describeApproval(result.description || '', fallbackToolConfig?.tags);
 
       if (progressiveDisclosure) {
@@ -1320,6 +1328,7 @@ export const handleSearchToolsRequest = async (
             description: tool.description,
             serverName: tool.serverName,
             ...(Array.isArray(tool.tags) && tool.tags.length > 0 ? { tags: tool.tags } : {}),
+            ...('approval' in tool ? {approval: tool.approval} : {}),
             score: tool.score,
           },
     );
@@ -1372,6 +1381,11 @@ export const handleSearchToolsRequest = async (
     nextSteps = trimmedSchemas
       ? 'To use a tool, call call_tool with the toolName and required arguments; call describe_tool first for a result without an inputSchema.'
       : 'To use a tool, call call_tool with the toolName and required arguments.';
+  }
+
+  if (tools.some((tool) => 'approval' in tool && tool.approval)) {
+    nextSteps =
+      'Check schemas, using describe_tool if missing. For gated tools first use mcphub_request_access with a reason and task. Wait for allow via mcphub_request_status before using call_tool with that task.';
   }
 
   if (tools.length > 0 && unmatchedTags.length > 0) {
@@ -1496,6 +1510,7 @@ export const handleDescribeToolRequest = async (
     );
     const toolInfo = {
       ...modelFacingTool,
+      approval: approvalMode(toolConfig?.tags),
       name: projectedName,
       ...(codeModeEnabled
         ? {
@@ -1514,7 +1529,9 @@ export const handleDescribeToolRequest = async (
           text: JSON.stringify({
             tool: annotateTool ? annotateTool(toolInfo, serverInfo.name) : toolInfo,
             metadata: {
-              message: `Full schema for tool '${toolName}'. Use call_tool with the toolName and arguments based on the inputSchema.`,
+              message: toolInfo.approval
+                ? 'Pre-request via mcphub_request_access with a reason and task. Check mcphub_request_status until allowed, then call_tool with that task.'
+                : `Full schema for tool '${toolName}'. Use call_tool with the toolName and arguments based on the inputSchema.`,
             },
           }),
         },

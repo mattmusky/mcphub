@@ -104,9 +104,12 @@ describe('smartRoutingService group server alias', () => {
       });
       const search = await handleSearchToolsRequest('fetch', 10, 'smart-session');
       const hit = JSON.parse(search.content[0].text).tools[0];
-      expect(hit.description).toBe('Requires approval: Pre-request via mcphub_request_access (reusable tool). Fetch a URL');
+      expect(hit.approval).toBe('tool');
+      expect(JSON.parse(search.content[0].text).metadata.nextSteps).toContain('mcphub_request_access');
+      expect(hit.description).toBe('Requires approval: Pre-request via mcphub_request_access (tool name only, reusable). Fetch a URL');
       const detail = await handleDescribeToolRequest(hit.name, 'smart-session');
       expect(JSON.parse(detail.content[0].text).tool.description).toBe(hit.description);
+      expect(JSON.parse(detail.content[0].text).metadata.message).toContain('mcphub_request_status');
       expect(fetchTool.description).toBe('Fetch a URL');
     },
   );
@@ -126,7 +129,7 @@ describe('smartRoutingService group server alias', () => {
     ]);
     const search = await handleSearchToolsRequest('fetch', 10, 'smart-session');
     expect(JSON.parse(search.content[0].text).tools[0].description).toBe(
-      'Requires approval: Pre-request via mcphub_request_access (reusable tool). Fetch cached page',
+      'Requires approval: Pre-request via mcphub_request_access (tool name only, reusable). Fetch cached page',
     );
   });
 
