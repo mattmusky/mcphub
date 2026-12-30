@@ -15,8 +15,8 @@ const mockAuthorizePrivilegedTool = jest.fn(
   async (_invocation: unknown): Promise<string> => 'approval-test',
 );
 
-jest.mock('../../src/services/privilegedApprovalService.js', () => ({
-  ...jest.requireActual<Record<string, unknown>>('../../src/services/privilegedApprovalService.js'),
+jest.mock('../../src/services/approvals/service.js', () => ({
+  ...jest.requireActual<Record<string, unknown>>('../../src/services/approvals/service.js'),
   planApproval: (input: unknown) => mockPlan(input),
   authorizePrivilegedTool: (invocation: unknown) => mockAuthorizePrivilegedTool(invocation),
 }));
@@ -141,7 +141,7 @@ jest.mock('../../src/services/hostedControlPlaneClient.js', () => ({
 }));
 
 import * as mcpService from '../../src/services/mcpService.js';
-import { ToolApprovalError } from '../../src/services/privilegedApprovalService.js';
+import { ToolApprovalError } from '../../src/services/approvals/service.js';
 
 // firecrawl-mcp's scrape tool, cut down: `url` is required, the rest are options.
 const scrapeSchema = {
@@ -192,6 +192,11 @@ describe('hidden tool parameters', () => {
         expect.arrayContaining(['mcphub_request_access', 'mcphub_request_status']),
       );
       const access = listed.tools.find((t) => t.name === 'mcphub_request_access');
+      expect(access?.description).toContain('Before calling tools marked Requires approval');
+      expect(access?.description).toContain('privileged_tool, send the listed tool name only');
+      expect(access?.description).toContain(
+        'privileged_values (also legacy privileged), send the listed name and exact arguments for one use',
+      );
       expect(access?.description).toContain('Pre-request newly needed tools');
       expect(access?.description).toContain('mcphub_request_status');
       const result = await mcpService.handleCallToolRequest(
@@ -257,6 +262,20 @@ describe('hidden tool parameters', () => {
         { params: { name: 'firecrawl-scrape', arguments: { url: 'u' } } },
         extra,
       );
+      const planned = mockPlan.mock.calls[0][0] as Record<string, unknown>;
+      const invoked = mockAuthorizePrivilegedTool.mock.calls[0][0] as Record<string, unknown>;
+      for (const key of [
+        'server',
+        'serverId',
+        'serverConfig',
+        'tool',
+        'route',
+        'groupId',
+        'mode',
+        'subject',
+      ]) {
+        expect(invoked[key]).toEqual(planned[key]);
+      }
       for (const fn of [mockPlan, mockAuthorizePrivilegedTool]) {
         expect(fn).toHaveBeenCalledWith(
           expect.objectContaining({

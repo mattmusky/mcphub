@@ -2550,15 +2550,6 @@ const callToolWithReconnectInner = async (
     arguments: withoutHiddenArguments(serverInfo, toolParams.name, toolParams.arguments),
   };
   if (approve) {
-    // Pre-approval has no client metadata. Forward only known transport fields
-    // so per-call IDs cannot split grants or inject unreviewed upstream options.
-    if (toolParams._meta) {
-      toolParams._meta = Object.fromEntries(
-        Object.entries(toolParams._meta).filter(([name]) =>
-          ['progressToken', 'traceparent', 'tracestate', 'openai/session', 'x-codex-turn-metadata'].includes(name),
-        ),
-      );
-    }
     await approve(toolParams);
     // After consuming an approval, an upstream timeout has an unknown outcome.
     maxRetries = 0;

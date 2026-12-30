@@ -134,6 +134,15 @@ The version 2 webhook receives a verified key ID and key name, a receipt, a fres
 
 GitHub Actions publishes public amd64 images to `ghcr.io/mattmusky/mcphub`. Branch pushes publish `sha-<full commit SHA>`, and the default branch also updates `latest`. The Docker host can pull these images without registry credentials.
 
+#### Checking approvals after an upstream upgrade
+
+Keep the fork-specific logic in `src/services/approvals/`. The tool schemas and batch validation live in `tools.ts`, the shared plan and dispatch checks in `dispatch.ts`, and the signed webhook and local receipt store in `service.ts`. Check these integration points when resolving upstream changes.
+
+- `mcpTools.ts` and `smartRoutingService.ts` expose the approval tools and descriptions. Resolve the actual target and check normal policy before requesting or using a grant.
+- `mcpTools.ts` checks OpenAPI and GraphQL arguments before dispatch. `mcpService.ts` runs the MCP callback on the final copy after hidden parameters are removed. Keep automatic retries disabled for approved calls.
+
+Run `pnpm exec jest --runInBand tests/services/{approvalTools,privilegedApprovalService,mcpService-hidden-params,mcpService-group-alias,smartRoutingService-alias}.test.ts` in Bash to check both direct and smart routes.
+
 ### One-Click Deploy
 
 <a href="https://repocloud.io/details/MCPHub/"><img src="https://d16t0pc4846x52.cloudfront.net/deploylobe.svg" alt="Deploy on RepoCloud" height="42"></a>
