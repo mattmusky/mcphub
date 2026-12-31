@@ -8,8 +8,9 @@ export type Target = {
   mode: 'tool' | 'exact';
   arguments?: unknown;
 };
+type Plan = { operation: 'plan'; items: Target[]; task: string; reason: string };
 type Query =
-  | (Target & { operation: 'plan' | 'invoke'; task?: unknown; reason?: string })
+  | (Target & { operation: 'invoke'; task: unknown })
   | { operation: 'status'; requestId: string };
 
 const actions = {
@@ -36,6 +37,33 @@ type Receipt = {
   decisionReason?: string;
 };
 
+function readReceipt({
+  decision,
+  requestId,
+  requestNumber,
+  reason,
+  task,
+  until,
+  decisionReason,
+}: Receipt) {
+  if (
+    typeof decision !== 'string' ||
+    !Object.prototype.hasOwnProperty.call(actions, decision) ||
+    (['allow', 'pending'].includes(decision) && (typeof requestId !== 'string' || !requestId))
+  )
+    throw Error();
+  return {
+    decision,
+    requestId,
+    requestNumber,
+    reason,
+    task,
+    until,
+    decisionReason,
+    next: actions[decision],
+  };
+}
+
 export class ToolApprovalError extends Error {
   readonly receipt;
   constructor(
@@ -61,7 +89,9 @@ export class ToolApprovalError extends Error {
 }
 
 // Only explicitly selected fields cross the boundary. Never accept a caller from tool input.
-export async function queryApproval(query: Query) {
+export function queryApproval(query: Plan): Promise<Receipt[]>;
+export function queryApproval(query: Query): Promise<Receipt>;
+export async function queryApproval(query: Plan | Query): Promise<Receipt | Receipt[]> {
   const subject = resolveAuthorizationSubject();
   const keyId = subject.credential?.keyId;
   if (subject.authMethod !== 'bearer_key_system' || !keyId)
@@ -106,26 +136,14 @@ export async function queryApproval(query: Query) {
     const signature = response.headers.get('x-mcphub-approval-signature') ?? '';
     if (!timingSafeEqual(Buffer.from(signature), Buffer.from(sign('response', raw)))) throw Error();
     const answer = JSON.parse(raw);
-    if (
-      answer.nonce !== nonce ||
-      typeof answer.decision !== 'string' ||
-      !Object.prototype.hasOwnProperty.call(actions, answer.decision) ||
-      (answer.decision === 'allow' && !answer.requestId) ||
-      (query.operation === 'status' && query.requestId !== answer.requestId)
-    )
-      throw Error();
-    const { decision, requestId, requestNumber, reason, task, until, decisionReason }: Receipt =
-      answer;
-    return {
-      decision,
-      requestId,
-      requestNumber,
-      reason,
-      task,
-      until,
-      decisionReason,
-      next: actions[decision],
-    };
+    if (answer.nonce !== nonce) throw Error();
+    if (query.operation === 'plan') {
+      if (!Array.isArray(answer.results) || answer.results.length !== query.items.length)
+        throw Error();
+      return answer.results.map(readReceipt) as Receipt[];
+    }
+    if (query.operation === 'status' && query.requestId !== answer.requestId) throw Error();
+    return readReceipt(answer);
   } catch (error) {
     if (error instanceof ToolApprovalError) throw error;
     throw new ToolApprovalError('unavailable');

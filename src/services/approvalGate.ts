@@ -29,10 +29,10 @@ const approvalTools: Tool[] = [
   {
     name: 'mcphub_request_access',
     description:
-      `Discover first. Before calling tools marked Requires approval, batch planned requests on this route with one shared reason for Slack review. ` +
+      `Discover first. Before calling tools marked Requires approval, prefer one batch for all known needs on this route with a shared reason. Each batch groups new items on one Slack card. ` +
       'For privileged_tool, send the listed tool name only. Approval is reusable until expiry. ' +
       'For privileged_values (also legacy privileged), send the listed name and exact arguments for one use. Changed arguments need a new approval. ' +
-      'Pre-request newly needed tools the same way. Check each requestId with mcphub_request_status while pending. Do not resubmit. ' +
+      'Pre-request newly needed tools later with the same task. Never guess arguments. Check pending requestIds together with mcphub_request_status. Do not resubmit. ' +
       'Invoke only allowed items on this route with task on call_tool (direct MCP: _meta.mcphubTask). Stop on denial.',
     inputSchema: {
       type: 'object',
@@ -180,7 +180,10 @@ export async function handleApprovalBatch(
   if (!Array.isArray(items) || !items.length || (!status && !reason.trim()))
     throw Error('Provide receipts or requested tools with a justification.');
   const task = input?.task ?? randomUUID();
-  const results = [];
+  if (typeof task !== 'string' || !task.trim()) throw Error('Supply a nonempty task or omit it.');
+  const results: Record<string, unknown>[] = [];
+  const targets: Target[] = [];
+  const slots: number[] = [];
   for (const item of items) {
     try {
       if (status) {
@@ -210,15 +213,25 @@ export async function handleApprovalBatch(
         });
         continue;
       }
-      results.push({
-        tool: item.tool,
-        mode: target.mode,
-        ...(await queryApproval({ ...target, operation: 'plan', task, reason })),
-      });
+      // Local failures and ungated tools keep their positions, outside the signed batch.
+      slots.push(results.length);
+      targets.push(target);
+      results.push({ tool: item.tool, mode: target.mode });
     } catch (error) {
       const failure =
         error instanceof ToolApprovalError ? error : new ToolApprovalError('unavailable');
       results.push({ tool: item?.tool, decision: failure.status, next: failure.message });
+    }
+  }
+  if (targets.length) {
+    try {
+      const replies = await queryApproval({ operation: 'plan', task, reason, items: targets });
+      slots.forEach((slot, index) => Object.assign(results[slot], replies[index]));
+    } catch (error) {
+      const failure =
+        error instanceof ToolApprovalError ? error : new ToolApprovalError('unavailable');
+      for (const slot of slots)
+        Object.assign(results[slot], { decision: failure.status, next: failure.message });
     }
   }
   return { content: [{ type: 'text' as const, text: JSON.stringify(results) }] };

@@ -1385,7 +1385,7 @@ export const handleSearchToolsRequest = async (
 
   if (tools.some((tool) => 'approval' in tool && tool.approval)) {
     nextSteps =
-      'Check schemas, using describe_tool if missing. For gated tools first use mcphub_request_access with a reason and task. Wait for allow via mcphub_request_status before using call_tool with that task.';
+      'Check schemas, using describe_tool if missing. Prefer one mcphub_request_access batch for known gated tools with a shared reason and task. Request later needs separately. Wait for allow via mcphub_request_status before using call_tool with that task.';
   }
 
   if (tools.length > 0 && unmatchedTags.length > 0) {
@@ -1530,7 +1530,7 @@ export const handleDescribeToolRequest = async (
             tool: annotateTool ? annotateTool(toolInfo, serverInfo.name) : toolInfo,
             metadata: {
               message: toolInfo.approval
-                ? 'Pre-request via mcphub_request_access with a reason and task. Check mcphub_request_status until allowed, then call_tool with that task.'
+                ? 'Prefer one mcphub_request_access batch for known needs with a shared reason and task. Check mcphub_request_status and use call_tool only for allowed items with that task.'
                 : `Full schema for tool '${toolName}'. Use call_tool with the toolName and arguments based on the inputSchema.`,
             },
           }),
