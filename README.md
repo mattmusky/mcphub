@@ -112,12 +112,12 @@ See [Docker Setup](https://docs.mcphub.app/configuration/docker-setup) for build
 
 ### Privileged tool approvals (fork)
 
-Use a dedicated system bearer key per agent. Configure `MCPHUB_APPROVAL_WEBHOOK_URL` (HTTPS) and `MCPHUB_APPROVAL_SECRET` (at least 32 bytes). Deploy the matching v3 workflow before enabling this build. No local approval database is needed.
+Use a dedicated system bearer key per agent. Configure `MCPHUB_APPROVAL_WEBHOOK_URL` (HTTPS) and `MCPHUB_APPROVAL_SECRET` (at least 32 bytes). Deploy the batch-capable v3 workflows before enabling this build. No local approval database is needed.
 
-Discover tools, then call `mcphub_request_access` with a reason and a unique task or ticket. For `privileged_tool` provide the tool name only. For `privileged_values` or legacy `privileged` include exact arguments for one use. Exact takes precedence.
+Discover tools first. Prefer one `mcphub_request_access` batch for known needs on the same route with a shared reason and task or ticket. New items share one Slack card. Matching receipts are reused. If more needs emerge, request them separately under the same task. For `privileged_tool` provide the tool name only. For `privileged_values` or legacy `privileged` include exact arguments for one use. Exact takes precedence.
 
 ```json
-{"task":"LAB-42","reason":"Check dashboard alerts","items":[{"tool":"check_alert","arguments":{"id":42}}]}
+{"task":"LAB-42","reason":"Check dashboard alerts","items":[{"tool":"list_dashboards"},{"tool":"check_alert","arguments":{"id":42}}]}
 ```
 
 Poll `mcphub_request_status` with `requestIds` while pending. Stop on denial. After allow, pass the returned task (generated if omitted) alongside `toolName` in `call_tool`, or as `_meta.mcphubTask` on direct MCP calls. Keep it outside business arguments. A call alone cannot request access. Check the outcome before retrying a timed-out write.

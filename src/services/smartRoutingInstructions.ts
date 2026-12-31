@@ -9,7 +9,7 @@ const SEARCH_PREFIX =
   "This server exposes tools from many MCP servers behind search. When you need a capability and don't know which tool provides it, call search_tools with a short description of the task";
 
 const APPROVAL_HINT =
-  'For gated tools first use mcphub_request_access and wait for allow via mcphub_request_status. Pass the returned task to call_tool.';
+  'Prefer one mcphub_request_access batch for gated tools you know you need together. Request new needs later under the same task. Wait for allow via mcphub_request_status before using call_tool with the returned task.';
 
 export const SMART_ROUTING_INSTRUCTION = `${SEARCH_PREFIX}. ${APPROVAL_HINT} Use call_tool with the exact tool name from the results and the arguments its schema asks for.`;
 

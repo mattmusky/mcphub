@@ -21,7 +21,9 @@ const mockAuthorizePrivilegedTool = jest.fn(
 jest.mock('../../src/services/approvalWebhook.js', () => ({
   ...jest.requireActual<Record<string, unknown>>('../../src/services/approvalWebhook.js'),
   queryApproval: (input: { operation: string }) =>
-    input.operation === 'plan' ? mockPlan(input) : mockAuthorizePrivilegedTool(input),
+    input.operation === 'plan'
+      ? mockPlan(input).then((result) => [result])
+      : mockAuthorizePrivilegedTool(input),
 }));
 
 jest.mock('../../src/dao/index.js', () => ({
@@ -200,6 +202,7 @@ describe('hidden tool parameters', () => {
       expect(access?.description).toContain(
         'privileged_values (also legacy privileged), send the listed name and exact arguments for one use',
       );
+      expect(access?.description).toContain('prefer one batch');
       expect(access?.description).toContain('Pre-request newly needed tools');
       expect(access?.description).toContain('mcphub_request_status');
       const result = await mcpService.handleCallToolRequest(
@@ -223,10 +226,15 @@ describe('hidden tool parameters', () => {
       expect(mockPlan).toHaveBeenCalledTimes(1);
       expect(mockPlan).toHaveBeenCalledWith(
         expect.objectContaining({
-          server: 'firecrawl',
-          tool: 'scrape',
-          mode: 'exact',
-          arguments: { url: 'u' },
+          items: [
+            {
+              server: 'firecrawl',
+              tool: 'scrape',
+              mode: 'exact',
+              route: expect.any(String),
+              arguments: { url: 'u' },
+            },
+          ],
         }),
       );
       expect(mockCallTool).not.toHaveBeenCalled();
@@ -264,10 +272,17 @@ describe('hidden tool parameters', () => {
         new ToolApprovalError('pending', 'test-id'),
       );
       await mcpService.handleCallToolRequest(
-        { params: { name: 'firecrawl-scrape', arguments: { url: 'u' }, _meta: { mcphubTask: 'LAB-256' } } },
+        {
+          params: {
+            name: 'firecrawl-scrape',
+            arguments: { url: 'u' },
+            _meta: { mcphubTask: 'LAB-256' },
+          },
+        },
         extra,
       );
-      const planned = mockPlan.mock.calls[0][0] as Record<string, unknown>;
+      const batch = mockPlan.mock.calls[0][0] as { task: string; items: Record<string, unknown>[] };
+      const planned = { ...batch.items[0], task: batch.task } as Record<string, unknown>;
       const invoked = mockAuthorizePrivilegedTool.mock.calls[0][0] as Record<string, unknown>;
       for (const key of ['server', 'tool', 'route', 'mode']) {
         expect(invoked[key]).toEqual(planned[key]);
