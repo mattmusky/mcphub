@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, jest } from '@jest/globals';
 import { createHmac } from 'node:crypto';
 import { queryApproval } from '../../src/services/approvalWebhook.js';
+import { approvalMode } from '../../src/services/toolAccess.js';
 import { createApprovalGate, handleApprovalBatch } from '../../src/services/approvalGate.js';
 import type { ServerInfo, Tool } from '../../src/types/index.js';
 const mockSubject = {
@@ -16,7 +17,7 @@ const info = { name: 'server' } as ServerInfo;
 const tool = {} as Tool;
 const gate = createApprovalGate({
   group: 'route',
-  tags: () => ['privileged_tool', 'privileged'],
+  tags: () => undefined,
   task: 'LAB-256',
   withoutHiddenArguments: (_i, _n, args) => args,
   onRequired: () => {},
@@ -199,13 +200,36 @@ it.each(['short', 'stale', 'unsigned', '413'])(
     ]);
   },
 );
-it('does not forward a batch without eligible targets', async () => {
-  await handleApprovalBatch(
+it('requires an explicit arguments object for untagged tools even without inputs', async () => {
+  const result = await handleApprovalBatch(
     {
       name: 'mcphub_request_access',
       arguments: { reason: 'Review', items: [{ tool: 'no-arguments-provided' }] },
     },
     async (name, args) => gate.plan(info, tool, name, args),
   );
+  expect(sent).toHaveLength(0);
+  expect(JSON.parse(result.content[0].text)).toMatchObject([
+    { decision: 'missing', next: expect.stringContaining('{}') },
+  ]);
+});
+
+it('requires exact approval unless there is one unambiguous exception', () => {
+  expect(approvalMode()).toBe('exact');
+  expect(approvalMode([])).toBe('exact');
+  expect(approvalMode(['finance'])).toBe('exact');
+  expect(approvalMode(['access_once'])).toBe('exact');
+  expect(approvalMode(['access_auto', 'access_task'])).toBe('exact');
+  expect(approvalMode(['access_auto', 'access_once'])).toBe('exact');
+  expect(approvalMode(['access_task', 'access_typo'])).toBe('exact');
+  expect(approvalMode(['finance', ' ACCESS_AUTO '])).toBeUndefined();
+  expect(approvalMode([' ACCESS_TASK ', 'access_task'])).toBe('tool');
+});
+
+it('refuses an untagged HTTP call when the approval service is unconfigured', async () => {
+  delete process.env.MCPHUB_APPROVAL_WEBHOOK_URL;
+  await expect(gate.preparedHttpArguments(info, tool, 'write', {})).rejects.toMatchObject({
+    status: 'unavailable',
+  });
   expect(sent).toHaveLength(0);
 });

@@ -9,6 +9,7 @@ const SEARCH_PREFIX =
   "This server exposes tools from many MCP servers behind search. When you need a capability and don't know which tool provides it, call search_tools with a short description of the task";
 
 const APPROVAL_HINT =
+  'Follow the approval cue on each result. Call access_auto directly. Request access_task by tool name only and access_once (default) with exact arguments, including {} for no inputs. ' +
   'Prefer one mcphub_request_access batch for gated tools you know you need together. Request new needs later under the same task. Wait for allow via mcphub_request_status before using call_tool with the returned task.';
 
 export const SMART_ROUTING_INSTRUCTION = `${SEARCH_PREFIX}. ${APPROVAL_HINT} Use call_tool with the exact tool name from the results and the arguments its schema asks for.`;
@@ -38,7 +39,7 @@ export const buildCodeModeInstruction = (codeMode: ResolvedCodeModeConfig): stri
   const readOnly = codeMode.readOnlyVariantEnabled
     ? ' Use execute_code_read instead when the task only reads data.'
     : '';
-  return `Prefer execute_code over chaining search_tools and call_tool when a task needs several tool calls, feeds one result into the next, spans servers, or returns large output that only needs filtering or counting: do that work in the sandbox and return only the result. See its tool description for the sandbox API and limits.${readOnly}`;
+  return `Use call_tool with the approved task for gated tools. Prefer execute_code over chaining search_tools and call_tool for access_auto tools when a task needs several tool calls, feeds one result into the next, spans servers, or returns large output that only needs filtering or counting: do that work in the sandbox and return only the result. See its tool description for the sandbox API and limits.${readOnly}`;
 };
 
 /** The built-in hints for a smart routing route, or undefined when smart routing is off. */

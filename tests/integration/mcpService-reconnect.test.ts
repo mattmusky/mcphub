@@ -178,6 +178,7 @@ describe('mcpService reconnect config integration', () => {
       status: 'connected',
       enabled: true,
       tools: [{ name: 'clock-server::get_current_time' }],
+      config: { tools: { get_current_time: { enabled: true, tags: ['access_auto'] } } },
       client: {
         callTool: initialCallTool,
         close: initialClientClose,
@@ -251,7 +252,11 @@ describe('mcpService reconnect config integration', () => {
   ])('schedules background recovery after a shared remote call fails: %j', async (error) => {
     jest.useFakeTimers();
     const serverInfo = createServerInfo(jest.fn().mockRejectedValue(error)) as any;
-    serverInfo.config = { type: 'streamable-http', url: 'https://example.com/mcp' };
+    serverInfo.config = {
+      ...serverInfo.config,
+      type: 'streamable-http',
+      url: 'https://example.com/mcp',
+    };
     mcpService.setServerInfosForTest([serverInfo]);
     try {
       await mcpService.handleCallToolRequest(
@@ -656,7 +661,7 @@ describe('mcpService reconnect config integration', () => {
     };
     mockServerDao.findById.mockResolvedValueOnce(config);
     const serverInfo = createServerInfo(jest.fn()) as any;
-    serverInfo.config = config;
+    serverInfo.config = { ...serverInfo.config, ...config };
     const sharedClient = serverInfo.client;
     const sharedTransport = serverInfo.transport;
     mockReconnectClient.callTool.mockRejectedValueOnce({ status: 404 });

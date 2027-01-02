@@ -233,7 +233,7 @@ describe('per-tool settings', () => {
   afterEach(() => setCachedSystemConfig(null));
 
   it('updates compression for the next call and preserves other settings on the same tool', async () => {
-    toolsStore.firecrawl = { scrape: { enabled: true, description: 'Short.' } };
+    toolsStore.firecrawl = { scrape: { enabled: true, tags: ['access_auto'], description: 'Short.' } };
     setCachedSystemConfig({
       toolResultCompression: { enabled: true, minTokens: 1, maxOutputTokens: 160, strategy: 'json' },
     });
@@ -267,7 +267,7 @@ describe('per-tool settings', () => {
       data: { disableResultCompression: true },
     });
     expect(toolsStore.firecrawl).toEqual({
-      scrape: { enabled: true, description: 'Short.', disableResultCompression: true },
+      scrape: { enabled: true, tags: ['access_auto'], description: 'Short.', disableResultCompression: true },
     });
     await expect(callTool()).resolves.toEqual(upstream);
 
@@ -299,6 +299,7 @@ describe('per-tool settings', () => {
   });
 
   it('stores the list and drops the argument from the very next call', async () => {
+    toolsStore.firecrawl = { 'firecrawl-scrape': { enabled: true, tags: ['access_auto'] } };
     const res = mockRes();
     await updateToolHiddenParams(
       request('firecrawl-scrape', { hiddenParams: ['alexandria'] }),
@@ -309,7 +310,7 @@ describe('per-tool settings', () => {
       expect.objectContaining({ success: true, data: { hiddenParams: ['alexandria'] } }),
     );
     expect(toolsStore.firecrawl).toEqual({
-      'firecrawl-scrape': { enabled: true, hiddenParams: ['alexandria'] },
+      'firecrawl-scrape': { enabled: true, tags: ['access_auto'], hiddenParams: ['alexandria'] },
     });
 
     await mcpService.handleCallToolRequest(
@@ -376,17 +377,17 @@ describe('per-tool settings', () => {
   it('keeps one entry and its hidden parameters through dashboard edits in sequence', async () => {
     // Declared in a settings file under the bare name; the dashboard addresses
     // the tool by its runtime (prefixed) name.
-    toolsStore.firecrawl = { scrape: { enabled: true, hiddenParams: ['profile'] } };
+    toolsStore.firecrawl = { scrape: { enabled: true, tags: ['access_auto'], hiddenParams: ['profile'] } };
 
     await updateToolDescription(request('firecrawl-scrape', { description: 'Short.' }), mockRes());
     await toggleTool(request('firecrawl-scrape', { enabled: false }), mockRes());
     await toggleTool(request('firecrawl-scrape', { enabled: true }), mockRes());
     expect(toolsStore.firecrawl).toEqual({
-      scrape: { enabled: true, description: 'Short.', hiddenParams: ['profile'] },
+      scrape: { enabled: true, tags: ['access_auto'], description: 'Short.', hiddenParams: ['profile'] },
     });
 
     await resetToolDescription(request('firecrawl-scrape', {}), mockRes());
-    expect(toolsStore.firecrawl).toEqual({ scrape: { enabled: true, hiddenParams: ['profile'] } });
+    expect(toolsStore.firecrawl).toEqual({ scrape: { enabled: true, tags: ['access_auto'], hiddenParams: ['profile'] } });
 
     await mcpService.handleCallToolRequest(
       { params: { name: 'firecrawl-scrape', arguments: { url: 'u', profile: { name: 'p' } } } },
@@ -470,7 +471,7 @@ describe('per-tool settings', () => {
         config: { tools: {} } as any,
       } as any,
     ]);
-    const second = { enabled: true, description: 'Second.', hiddenParams: ['profile'] };
+    const second = { enabled: true, tags: ['access_auto'], description: 'Second.', hiddenParams: ['profile'] };
     toolsStore.firecrawl = { 'firecrawl-firecrawl-scrape': second };
 
     await toggleTool(request('firecrawl-scrape', { enabled: false }), mockRes());

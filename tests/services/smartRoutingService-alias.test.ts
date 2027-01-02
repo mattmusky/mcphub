@@ -100,13 +100,13 @@ describe('smartRoutingService group server alias', () => {
       mockGetSmartRoutingConfig.mockResolvedValue({ progressiveDisclosure });
       mockFindById.mockResolvedValue({
         name: 'u17__fetch',
-        tools: { 'u17__fetch::fetch_url': { tags: ['privileged_tool'] } },
+        tools: { 'u17__fetch::fetch_url': { tags: ['access_task'] } },
       });
       const search = await handleSearchToolsRequest('fetch', 10, 'smart-session');
       const hit = JSON.parse(search.content[0].text).tools[0];
       expect(hit.approval).toBe('tool');
       expect(JSON.parse(search.content[0].text).metadata.nextSteps).toContain('mcphub_request_access');
-      expect(hit.description).toBe('Requires approval: Pre-request via mcphub_request_access (tool name only, reusable). Fetch a URL');
+      expect(hit.description).toBe('Requires approval: Pre-request via mcphub_request_access (access_task, tool name only, reusable for this task until expiry). Fetch a URL');
       const detail = await handleDescribeToolRequest(hit.name, 'smart-session');
       expect(JSON.parse(detail.content[0].text).tool.description).toBe(hit.description);
       expect(JSON.parse(detail.content[0].text).metadata.message).toContain('mcphub_request_status');
@@ -117,7 +117,7 @@ describe('smartRoutingService group server alias', () => {
   it('labels stored search hits without a live tool definition', async () => {
     mockFindById.mockResolvedValue({
       name: 'u17__fetch',
-      tools: { 'u17__fetch::cached': { tags: ['privileged_tool'] } },
+      tools: { 'u17__fetch::cached': { tags: ['access_task'] } },
     });
     mockSearchToolsByVector.mockResolvedValue([
       {
@@ -129,14 +129,43 @@ describe('smartRoutingService group server alias', () => {
     ]);
     const search = await handleSearchToolsRequest('fetch', 10, 'smart-session');
     expect(JSON.parse(search.content[0].text).tools[0].description).toBe(
-      'Requires approval: Pre-request via mcphub_request_access (tool name only, reusable). Fetch cached page',
+      'Requires approval: Pre-request via mcphub_request_access (access_task, tool name only, reusable for this task until expiry). Fetch cached page',
     );
   });
 
   it('ignores server-level tags when indicating tool approval', async () => {
-    mockFindById.mockResolvedValue({ name: 'u17__fetch', tags: ['privileged_tool'], tools: {} });
+    mockFindById.mockResolvedValue({ name: 'u17__fetch', tags: ['access_auto'], tools: {} });
     const search = await handleSearchToolsRequest('fetch', 10, 'smart-session');
-    expect(JSON.parse(search.content[0].text).tools[0].description).toBe('Fetch a URL');
+    const hit = JSON.parse(search.content[0].text).tools[0];
+    expect(hit.approval).toBe('exact');
+    expect(hit.tags).toBeUndefined();
+  });
+
+  it.each([true, false])('treats missing tags like access_once (progressive=%s)', async (progressiveDisclosure) => {
+    mockGetSmartRoutingConfig.mockResolvedValue({ progressiveDisclosure });
+    const search = async () => {
+      const result = await handleSearchToolsRequest('fetch', 10, 'smart-session');
+      return JSON.parse(result.content[0].text);
+    };
+    const untagged = await search();
+    const hit = untagged.tools[0];
+    expect(hit.approval).toBe('exact');
+    expect(hit.description).toContain('access_once');
+    expect(untagged.metadata.nextSteps).toContain('mcphub_request_access');
+    const detail = await handleDescribeToolRequest(hit.name, 'smart-session');
+    expect(JSON.parse(detail.content[0].text).tool.description).toBe(hit.description);
+    mockFindById.mockResolvedValue({
+      name: 'u17__fetch',
+      tools: { fetch_url: { tags: ['access_once'] } },
+    });
+    expect((await search()).tools[0].description).toBe(hit.description);
+    mockFindById.mockResolvedValue({
+      name: 'u17__fetch',
+      tools: { fetch_url: { tags: ['access_auto'] } },
+    });
+    const auto = (await search()).tools[0];
+    expect(auto.description).toBe('Fetch a URL');
+    expect(auto.approval).toBeUndefined();
   });
 
   it('returns aliased tool names and server names for smart group search results', async () => {

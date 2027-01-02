@@ -166,6 +166,10 @@ describe('request-scoped runtime integration', () => {
       mcpServers: {
         protected: {
           id: SERVER_ID,
+          tools: {
+            whoami: { enabled: true, tags: ['access_auto'] },
+            forbidden_tool: { enabled: true, tags: ['access_auto'] },
+          },
           type: 'streamable-http',
           url: downstreamUrl,
           owner: 'admin',

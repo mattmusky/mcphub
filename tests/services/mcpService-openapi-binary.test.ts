@@ -188,6 +188,7 @@ const buildServerInfo = (openApiClient: OpenAPIClient) =>
     openApiClient,
     config: {
       type: 'openapi',
+      tools: { [TOOL_NAME]: { tags: ['access_auto'] } },
       openapi: {
         schema: {
           openapi: '3.0.3',

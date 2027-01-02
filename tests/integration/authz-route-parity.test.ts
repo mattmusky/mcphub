@@ -331,6 +331,10 @@ const buildInitialSettings = (serverBaseUrl: string): McpSettings => {
     mcpServers: {
       'server-a': {
         id: 'srv-a-id',
+        tools: {
+          ping: { enabled: true, tags: ['access_auto'] },
+          secret_tool: { enabled: true, tags: ['access_auto'] },
+        },
         type: 'streamable-http',
         url: `${serverBaseUrl}/upstream/server-a`,
         owner: 'admin',
@@ -339,6 +343,7 @@ const buildInitialSettings = (serverBaseUrl: string): McpSettings => {
       },
       'server-b': {
         id: 'srv-b-id',
+        tools: { ping: { enabled: true, tags: ['access_auto'] } },
         type: 'streamable-http',
         url: `${serverBaseUrl}/upstream/server-b`,
         owner: 'admin',

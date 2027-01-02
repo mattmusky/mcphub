@@ -141,6 +141,7 @@ import {
 const aliasedServerInfo = (): ServerInfo =>
   ({
     name: 'u17__fetch',
+    config: { tools: { fetch_url: { tags: ['access_auto'] }, call_tool: { tags: ['access_auto'] } } },
     status: 'connected',
     enabled: true,
     tools: [
@@ -367,8 +368,8 @@ describe('mcpService group server alias', () => {
     });
   });
 
-  it('shows tool approvals after resolving overrides and drops the cue when untagged', async () => {
-    const config = { description: 'Retrieve a page', tags: ['privileged_tool'] };
+  it('shows tool approvals after resolving overrides and defaults to one use when untagged', async () => {
+    const config = { description: 'Retrieve a page', tags: ['access_task'] };
     mockServerDao.findById.mockResolvedValue({
       name: 'u17__fetch',
       enabled: true,
@@ -378,9 +379,11 @@ describe('mcpService group server alias', () => {
     });
     const list = async () =>
       (await handleListToolsRequest({}, { sessionId: 'team-session' })).tools[0].description;
-    expect(await list()).toBe('Requires approval: Pre-request via mcphub_request_access (tool name only, reusable). Retrieve a page');
+    expect(await list()).toBe('Requires approval: Pre-request via mcphub_request_access (access_task, tool name only, reusable for this task until expiry). Retrieve a page');
     expect(config.description).toBe('Retrieve a page');
     config.tags = [];
+    expect(await list()).toContain('access_once');
+    config.tags = ['access_auto'];
     expect(await list()).toBe('Retrieve a page');
   });
 

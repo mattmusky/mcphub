@@ -176,6 +176,10 @@ describe('Hub default auto upstream over real HTTP', () => {
             name,
             {
               type: 'streamable-http' as const,
+              tools: {
+                tool_isolated: { enabled: true, tags: ['access_auto'] },
+                tool_alice: { enabled: true, tags: ['access_auto'] },
+              },
               owner: 'admin',
               url: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/${name}`,
               ...(name === 'identity' ? { passthroughHeaders: ['X-Custom-User-Id'] } : {}),
@@ -185,6 +189,7 @@ describe('Hub default auto upstream over real HTTP', () => {
         ),
         upstream: {
           type: 'streamable-http',
+          tools: { tool3: { enabled: true, tags: ['access_auto'] } },
           owner: 'admin',
           url: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/mcp`,
         },

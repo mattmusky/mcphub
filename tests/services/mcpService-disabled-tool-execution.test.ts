@@ -172,7 +172,8 @@ describe('disabled tool must be unresolvable for execution, not just discovery',
     const previous = process.env.MCPHUB_REPLICA_MODE;
     process.env.MCPHUB_REPLICA_MODE = 'true';
     try {
-      mockLiveServers = [{ name: 'gmail', enabled: true, visibility: 'public' }];
+      const tools = { list_accounts: { enabled: true, tags: ['access_auto'] } };
+      mockLiveServers = [{ name: 'gmail', enabled: true, visibility: 'public', tools }];
       mcpService.setServerInfosForTest([baseServer({ config: { tools: {} } as any })]);
       const invoke = () => mcpService.handleCallToolRequest(
         { params: { name: 'gmail-list_accounts', arguments: {} } }, { sessionId: 'session-1' },
@@ -184,7 +185,7 @@ describe('disabled tool must be unresolvable for execution, not just discovery',
       expect(mockCallTool).not.toHaveBeenCalled();
       // The request projection must not overwrite the cached runtime configuration.
       expect(mcpService.getServerByName('gmail')?.config?.tools).toEqual({});
-      mockLiveServers[0].tools = {};
+      mockLiveServers[0].tools = tools;
       expect((await invoke()).isError).toBeFalsy();
       mockCallTool.mockClear();
       mockLiveServers[0].enabled = false;
@@ -232,7 +233,14 @@ describe('disabled tool must be unresolvable for execution, not just discovery',
 
   it('still allows an enabled tool on the same server to execute normally', async () => {
     mcpService.setServerInfosForTest([
-      baseServer({ config: { tools: { send_email: { enabled: false } } } as any }),
+      baseServer({
+        config: {
+          tools: {
+            send_email: { enabled: false },
+            list_accounts: { enabled: true, tags: ['access_auto'] },
+          },
+        } as any,
+      }),
     ]);
 
     const result = await mcpService.handleCallToolRequest(
@@ -244,7 +252,7 @@ describe('disabled tool must be unresolvable for execution, not just discovery',
     expect(mockCallTool).toHaveBeenCalledTimes(1);
   });
 
-  it('does not reject a tool with no per-tool config entry at all', async () => {
+  it('requires approval for an enabled tool with no per-tool config', async () => {
     mcpService.setServerInfosForTest([baseServer({ config: { tools: {} } as any })]);
 
     const result = await mcpService.handleCallToolRequest(
@@ -252,7 +260,8 @@ describe('disabled tool must be unresolvable for execution, not just discovery',
       { sessionId: 'session-1' },
     );
 
-    expect(result.isError).toBeFalsy();
-    expect(mockCallTool).toHaveBeenCalledTimes(1);
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent?.approval.status).toBe('unregistered');
+    expect(mockCallTool).not.toHaveBeenCalled();
   });
 });

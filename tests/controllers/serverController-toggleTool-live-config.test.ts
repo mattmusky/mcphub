@@ -18,7 +18,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { Request, Response } from 'express';
 
-const toolsStore: Record<string, Record<string, { enabled: boolean; description?: string }>> = {
+const toolsStore: Record<string, Record<string, { enabled: boolean; description?: string; tags?: string[] }>> = {
   gmail: {},
 };
 
@@ -197,7 +197,7 @@ const mockRes = () => {
 describe('toggleTool -> handleCallToolRequest end-to-end (PR #1178 review gap)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    toolsStore.gmail = {};
+    toolsStore.gmail = { 'gmail-send_email': { enabled: true, tags: ['access_auto'] } };
     mockCallTool.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] });
 
     mcpService.setServerInfosForTest([
@@ -215,7 +215,7 @@ describe('toggleTool -> handleCallToolRequest end-to-end (PR #1178 review gap)',
         createTime: Date.now(),
         enabled: true,
         client: { callTool: mockCallTool } as any,
-        config: { tools: {} } as any,
+        config: { tools: { ...toolsStore.gmail } } as any,
       } as any,
     ]);
   });

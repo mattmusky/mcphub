@@ -820,7 +820,8 @@ describe('smartRoutingService tag and server metadata filtering', () => {
       expect(taggedPayload.tools).toEqual([
         expect.objectContaining({
           name: 'lazy-crm::list_deals',
-          description: 'List persisted CRM deals',
+          approval: 'exact',
+          description: expect.stringContaining('List persisted CRM deals'),
           inputSchema: schema('stage'),
           serverName: 'lazy-crm',
           tags: ['sales'],
@@ -839,7 +840,8 @@ describe('smartRoutingService tag and server metadata filtering', () => {
       expect(unfilteredPayload.tools).toEqual([
         expect.objectContaining({
           name: 'lazy-crm::list_deals',
-          description: 'List persisted CRM deals',
+          approval: 'exact',
+          description: expect.stringContaining('List persisted CRM deals'),
           inputSchema: schema('stage'),
           serverName: 'lazy-crm',
           tags: ['sales'],
@@ -912,7 +914,8 @@ describe('smartRoutingService tag and server metadata filtering', () => {
       expect(allowedPayload.tools).toEqual([
         expect.objectContaining({
           name: 'lazy-crm::lazy-crm::sync',
-          description: 'Sync prefixed CRM items',
+          approval: 'exact',
+          description: expect.stringContaining('Sync prefixed CRM items'),
           inputSchema: schemaWithCursor,
           tags: ['sales'],
         }),
@@ -1005,7 +1008,8 @@ describe('smartRoutingService tag and server metadata filtering', () => {
       expect(payload.tools).toEqual([
         expect.objectContaining({
           name: 'lazy-crm::list_deals',
-          description: 'List persisted CRM deals',
+          approval: 'exact',
+          description: expect.stringContaining('List persisted CRM deals'),
           inputSchema: schema('stage'),
           tags: ['sales'],
         }),
@@ -1059,7 +1063,8 @@ describe('smartRoutingService tag and server metadata filtering', () => {
       expect(payload.tools).toEqual([
         expect.objectContaining({
           name: 'lazy-crm::list_deals',
-          description: 'List CRM pipeline deals',
+          approval: 'exact',
+          description: expect.stringContaining('List CRM pipeline deals'),
           inputSchema: {
             type: 'object',
             properties: {

@@ -282,7 +282,8 @@ export interface SearchToolsOptions {
 
 const getServerTags = (server: ServerInfo, storedConfig?: { tags?: unknown } | null): string[] => {
   const rawTags = storedConfig != null ? storedConfig.tags : server.config?.tags;
-  return normalizeTagList(rawTags);
+  // A server label must never suggest that an upstream tool skips approval.
+  return normalizeTagList(rawTags).filter((tag) => !tag.toLowerCase().startsWith('access_'));
 };
 
 const getEffectiveToolTags = (
@@ -1203,7 +1204,10 @@ export const handleSearchToolsRequest = async (
               return null;
             }
 
-            const tagsField = effectiveTags.length > 0 ? { tags: effectiveTags, approval: approvalMode(toolConfig?.tags) } : {};
+            const tagsField = {
+              ...(effectiveTags.length > 0 ? { tags: effectiveTags } : {}),
+              approval: approvalMode(toolConfig?.tags),
+            };
             const description = describeApproval(
               toolConfig?.description || actualTool.description,
               toolConfig?.tags,
@@ -1248,7 +1252,10 @@ export const handleSearchToolsRequest = async (
       ) {
         return null;
       }
-      const fallbackTagsField = fallbackTags.length > 0 ? { tags: fallbackTags, approval: approvalMode(fallbackToolConfig?.tags) } : {};
+      const fallbackTagsField = {
+        ...(fallbackTags.length > 0 ? { tags: fallbackTags } : {}),
+        approval: approvalMode(fallbackToolConfig?.tags),
+      };
       const description = describeApproval(result.description || '', fallbackToolConfig?.tags);
 
       if (progressiveDisclosure) {
@@ -1328,7 +1335,7 @@ export const handleSearchToolsRequest = async (
             description: tool.description,
             serverName: tool.serverName,
             ...(Array.isArray(tool.tags) && tool.tags.length > 0 ? { tags: tool.tags } : {}),
-            ...('approval' in tool ? {approval: tool.approval} : {}),
+            approval: tool.approval,
             score: tool.score,
           },
     );
@@ -1383,9 +1390,9 @@ export const handleSearchToolsRequest = async (
       : 'To use a tool, call call_tool with the toolName and required arguments.';
   }
 
-  if (tools.some((tool) => 'approval' in tool && tool.approval)) {
+  if (tools.some((tool) => tool.approval)) {
     nextSteps =
-      'Check schemas, using describe_tool if missing. Prefer one mcphub_request_access batch for known gated tools with a shared reason and task. Request later needs separately. Wait for allow via mcphub_request_status before using call_tool with that task.';
+      'Check schemas, using describe_tool if missing. Follow each approval cue. Prefer one mcphub_request_access batch for known gated tools with a shared reason and task. Request later needs separately. Wait for allow via mcphub_request_status before using call_tool with that task.';
   }
 
   if (tools.length > 0 && unmatchedTags.length > 0) {

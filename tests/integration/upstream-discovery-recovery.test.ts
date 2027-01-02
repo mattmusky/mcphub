@@ -74,6 +74,7 @@ it('recovers a legacy Streamable HTTP server after tools/list loses its connecti
       mcpServers: {
         'clock-upstream': {
           type: 'streamable-http',
+          tools: { clock: { enabled: true, tags: ['access_auto'] } },
           url: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/mcp`,
           protocolNegotiation: 'legacy',
           owner: 'admin',
@@ -205,6 +206,7 @@ it('connects a 2026-07-28 Streamable HTTP server whose resources/list and resour
       mcpServers: {
         'ollaya-upstream': {
           type: 'streamable-http',
+          tools: { list_models: { enabled: true, tags: ['access_auto'] } },
           url: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/mcp`,
           owner: 'admin',
         },
@@ -311,6 +313,7 @@ it('keeps tools routable when secondary resources/list fails with a deterministi
       mcpServers: {
         'schema-partial': {
           type: 'streamable-http',
+          tools: { ping: { enabled: true, tags: ['access_auto'] } },
           url: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/mcp`,
           protocolNegotiation: 'legacy',
           owner: 'admin',
@@ -406,6 +409,7 @@ it('clears partial caches and recovers when resources/list drops transiently aft
       mcpServers: {
         'flaky-resources': {
           type: 'streamable-http',
+          tools: { run: { enabled: true, tags: ['access_auto'] } },
           url: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/mcp`,
           protocolNegotiation: 'legacy',
           owner: 'admin',

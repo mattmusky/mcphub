@@ -260,8 +260,10 @@ const makeListedStagingServer = () => {
     staging: { adapter: 'ssh' },
     credentialTemplate: undefined,
     tools: {
+      list: { enabled: true, tags: ['access_auto'] },
       upload: {
         enabled: true,
+        tags: ['access_auto'],
         hiddenParams: ['privateOptions', 'hiddenOutput'],
         fileStaging: {
           enabled: true,
@@ -627,7 +629,7 @@ describe('hub staging tools at the public MCP entry points', () => {
     const ordinary: ServerInfo = {
       ...staged,
       name: 'shared',
-      config: { type: 'stdio' },
+      config: { type: 'stdio', tools: { 'cred-upload': { enabled: true, tags: ['access_auto'] } } },
       tools: [{ name: 'shared-cred-upload', description: 'Ordinary upload', inputSchema: {} }],
     };
     mcpService.setServerInfosForTest([ordinary, staged]);

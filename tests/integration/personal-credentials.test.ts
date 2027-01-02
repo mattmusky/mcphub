@@ -1,3 +1,6 @@
+// These fixtures exercise the access_auto path without an external approval service.
+jest.mock('../../src/services/toolAccess.js', () => ({ approvalMode: () => undefined }));
+
 import { credentialBindingEvents } from '../../src/services/credentialBindingService.js';
 import { RequestContextService } from '../../src/services/requestContextService.js';
 import { logger } from '../../src/utils/logger.js';

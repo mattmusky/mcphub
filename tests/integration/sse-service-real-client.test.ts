@@ -1,3 +1,6 @@
+// These fixtures exercise the access_auto path without an external approval service.
+jest.mock('../../src/services/toolAccess.js', () => ({ approvalMode: () => undefined }));
+
 import { InMemoryTransport, Server as UpstreamServer } from '@modelcontextprotocol/server';
 import { LegacyMcpClient } from '../../src/clients/legacyMcpClient.js';
 // Mock openid-client before importing services

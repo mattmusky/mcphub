@@ -157,6 +157,7 @@ describe('staged upstream tools through Smart Routing MCP requests', () => {
       tools: {
         transfer: {
           enabled: true,
+          tags: ['access_auto'],
           description: 'Configured transfer description',
           hiddenParams: ['hiddenPath', 'hiddenOptions'],
           fileStaging: {
@@ -452,6 +453,7 @@ describe('staged upstream tools through Smart Routing MCP requests', () => {
         config.tools = {
           transfer: {
             enabled: true,
+            tags: ['access_auto'],
             description: 'Configured transfer description',
             fileStaging: { enabled: true, inputParams: ['nonexistent'] },
           },

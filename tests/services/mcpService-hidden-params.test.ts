@@ -11,7 +11,7 @@ const mockCallTool = jest.fn().mockResolvedValue({ content: [{ type: 'text', tex
 const mockFindServerById = jest.fn(async (_name: string): Promise<any> => undefined);
 const mockSaveEmbeddings = jest.fn(async (..._args: any[]) => undefined);
 const mockPlan = jest.fn(async (_input: unknown) => ({ decision: 'pending', requestId: 'sample' }));
-const mockAuthorizePrivilegedTool = jest.fn(
+const mockAuthorizeTool = jest.fn(
   async (_invocation: unknown): Promise<object> => ({
     decision: 'allow',
     requestId: 'approval-test',
@@ -23,7 +23,7 @@ jest.mock('../../src/services/approvalWebhook.js', () => ({
   queryApproval: (input: { operation: string }) =>
     input.operation === 'plan'
       ? mockPlan(input).then((result) => [result])
-      : mockAuthorizePrivilegedTool(input),
+      : mockAuthorizeTool(input),
 }));
 
 jest.mock('../../src/dao/index.js', () => ({
@@ -189,7 +189,7 @@ describe('hidden tool parameters', () => {
     try {
       mcpService.setServerInfosForTest([
         firecrawl({
-          scrape: { enabled: true, tags: ['privileged_values'], hiddenParams: ['profile'] },
+          scrape: { enabled: true, tags: ['access_once'], hiddenParams: ['profile'] },
         }),
       ]);
       const listed = await mcpService.handleListToolsRequest({}, {});
@@ -198,9 +198,9 @@ describe('hidden tool parameters', () => {
       );
       const access = listed.tools.find((t) => t.name === 'mcphub_request_access');
       expect(access?.description).toContain('Before calling tools marked Requires approval');
-      expect(access?.description).toContain('privileged_tool, send the listed tool name only');
+      expect(access?.description).toContain('access_task, send the listed tool name only');
       expect(access?.description).toContain(
-        'privileged_values (also legacy privileged), send the listed name and exact arguments for one use',
+        'access_once (default), send the listed name and exact arguments',
       );
       expect(access?.description).toContain('prefer one batch');
       expect(access?.description).toContain('Pre-request newly needed tools');
@@ -247,7 +247,7 @@ describe('hidden tool parameters', () => {
     const previous = process.env.MCPHUB_APPROVAL_WEBHOOK_URL;
     process.env.MCPHUB_APPROVAL_WEBHOOK_URL = 'https://example.test';
     try {
-      const info = firecrawl({ scrape: { enabled: true, tags: ['privileged_tool'] } });
+      const info = firecrawl({ scrape: { enabled: true, tags: ['access_task'] } });
       info.config = {
         ...info.config,
         openapi: { passthroughHeaders: ['X-Tenant'] },
@@ -268,7 +268,7 @@ describe('hidden tool parameters', () => {
         },
         extra,
       );
-      mockAuthorizePrivilegedTool.mockRejectedValueOnce(
+      mockAuthorizeTool.mockRejectedValueOnce(
         new ToolApprovalError('pending', 'test-id'),
       );
       await mcpService.handleCallToolRequest(
@@ -283,7 +283,7 @@ describe('hidden tool parameters', () => {
       );
       const batch = mockPlan.mock.calls[0][0] as { task: string; items: Record<string, unknown>[] };
       const planned = { ...batch.items[0], task: batch.task } as Record<string, unknown>;
-      const invoked = mockAuthorizePrivilegedTool.mock.calls[0][0] as Record<string, unknown>;
+      const invoked = mockAuthorizeTool.mock.calls[0][0] as Record<string, unknown>;
       for (const key of ['server', 'tool', 'route', 'mode']) {
         expect(invoked[key]).toEqual(planned[key]);
       }
@@ -322,7 +322,7 @@ describe('hidden tool parameters', () => {
   });
 
   it('forwards arguments untouched without hidden parameters', async () => {
-    mcpService.setServerInfosForTest([firecrawl({})]);
+    mcpService.setServerInfosForTest([firecrawl({ scrape: { tags: ['access_auto'] } })]);
     const args = { url: 'https://example.com', profile: { name: 'p' } };
     const _meta = { callId: 'ungated-codex-call', 'x-codex-turn-metadata': {} };
 
@@ -336,7 +336,7 @@ describe('hidden tool parameters', () => {
       arguments: args,
       _meta,
     });
-    expect(mockAuthorizePrivilegedTool).not.toHaveBeenCalled();
+    expect(mockAuthorizeTool).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -352,10 +352,10 @@ describe('hidden tool parameters', () => {
     'gates %s calls on the resolved tool and actual arguments',
     async (_label, params) => {
       const tools = {
-        scrape: { enabled: true, hiddenParams: ['profile'], tags: ['privileged_values'] },
+        scrape: { enabled: true, hiddenParams: ['profile'] },
       };
       mcpService.setServerInfosForTest([firecrawl(tools)]);
-      mockAuthorizePrivilegedTool.mockRejectedValueOnce(
+      mockAuthorizeTool.mockRejectedValueOnce(
         new ToolApprovalError('pending', 'approval-test', 15),
       );
       const pending = await mcpService.handleCallToolRequest({ params }, {});
@@ -366,7 +366,7 @@ describe('hidden tool parameters', () => {
         },
       });
       expect(mockCallTool).not.toHaveBeenCalled();
-      expect(mockAuthorizePrivilegedTool).toHaveBeenCalledWith(
+      expect(mockAuthorizeTool).toHaveBeenCalledWith(
         expect.objectContaining({
           server: 'firecrawl',
           tool: 'scrape',
@@ -381,7 +381,7 @@ describe('hidden tool parameters', () => {
     },
   );
 
-  it.each(['privileged_values', 'privileged_tool'])(
+  it.each(['access_once', 'access_task'])(
     'removes unplanned metadata before approval and dispatch for %s',
     async (tag) => {
       mcpService.setServerInfosForTest([firecrawl({ scrape: { enabled: true, tags: [tag] } })]);
@@ -401,15 +401,15 @@ describe('hidden tool parameters', () => {
           { sessionId: 'session-1' },
         );
 
-      mockAuthorizePrivilegedTool.mockRejectedValueOnce(
+      mockAuthorizeTool.mockRejectedValueOnce(
         new ToolApprovalError('pending', 'test-id'),
       );
       const first = { ...common, callId: 'call-one', opaque: 'one' };
       await expect(call(first)).resolves.toMatchObject({ isError: true });
       expect(mockCallTool).not.toHaveBeenCalled();
       await call({ ...common, callId: 'call-two', opaque: 'two' });
-      expect(mockAuthorizePrivilegedTool.mock.calls[0]).toEqual(
-        mockAuthorizePrivilegedTool.mock.calls[1],
+      expect(mockAuthorizeTool.mock.calls[0]).toEqual(
+        mockAuthorizeTool.mock.calls[1],
       );
 
       expect(mockCallTool.mock.calls[0][0]._meta).toEqual(common);
@@ -424,7 +424,7 @@ describe('hidden tool parameters', () => {
   );
 
   it('does not retry an approved tool after the upstream transport times out', async () => {
-    const tools = { scrape: { enabled: true, tags: ['privileged'] } };
+    const tools = { scrape: { enabled: true, tags: ['access_once'] } };
     const server = firecrawl(tools);
     server.transport = new SSEClientTransport(new URL('https://example.com/sse'));
     mcpService.setServerInfosForTest([server]);
@@ -436,7 +436,7 @@ describe('hidden tool parameters', () => {
     );
 
     expect(result).toMatchObject({ isError: true });
-    expect(mockAuthorizePrivilegedTool).toHaveBeenCalledTimes(1);
+    expect(mockAuthorizeTool).toHaveBeenCalledTimes(1);
     expect(mockCallTool).toHaveBeenCalledTimes(1);
     expect(mockFindServerById).not.toHaveBeenCalled();
   });
@@ -451,7 +451,8 @@ describe('hidden tool parameters', () => {
     const result: any = await mcpService.handleListToolsRequest({}, { group: 'firecrawl' } as any);
     const tool = result.tools.find((candidate: any) => candidate.name.endsWith('scrape'));
 
-    expect(tool.description).toBe('Short.');
+    expect(tool.description).toContain('access_once');
+    expect(tool.description).toMatch(/Short\.$/);
     expect(Object.keys(tool.inputSchema.properties)).toEqual(['url', 'formats']);
     expect(tool.inputSchema.required).toEqual(['url']);
   });

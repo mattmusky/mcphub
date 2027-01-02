@@ -454,6 +454,9 @@ describe('mcpService initialize metadata', () => {
       const instructions = await instructionsFor('$smart');
 
       expect(instructions).toContain(SMART_HINT);
+      expect(instructions).toContain('access_once');
+      expect(instructions).toContain('access_task');
+      expect(instructions).toContain('access_auto');
       expect(instructions).toContain(CODE_MODE_HINT);
       expect(instructions).toContain(READ_ONLY_HINT);
       expect(instructions!.indexOf(SMART_HINT)).toBeLessThan(instructions!.indexOf(CODE_MODE_HINT));
