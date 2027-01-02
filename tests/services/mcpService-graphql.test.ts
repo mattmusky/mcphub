@@ -123,7 +123,12 @@ const buildServerInfo = (callTool: jest.Mock, config: Record<string, unknown> = 
     prompts: [],
     resources: [],
     graphqlClient: { callTool },
-    config: { type: 'graphql', url: 'https://api.example.com/graphql', ...config },
+    config: {
+      type: 'graphql',
+      url: 'https://api.example.com/graphql',
+      tools: { [TOOL_NAME]: { tags: ['access_auto'] } },
+      ...config,
+    },
   }) as any;
 
 describe('GraphQL tool-call branch (#1657)', () => {

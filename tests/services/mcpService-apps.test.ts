@@ -1,3 +1,6 @@
+// These fixtures exercise the access_auto path without an external approval service.
+jest.mock('../../src/services/toolAccess.js', () => ({ approvalMode: () => undefined }));
+
 import { UserContextService } from '../../src/services/userContextService.js';
 import { recordListFreshness, invalidateListFreshness } from '../../src/utils/listFreshness.js';
 import { Client } from '@modelcontextprotocol/client';

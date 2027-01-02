@@ -220,6 +220,7 @@ describe('mcpService activity logging source IP', () => {
       status: 'connected',
       enabled: true,
       tools: [{ name: 'amap::maps_geo' }],
+      config: { tools: { 'amap::maps_geo': { tags: ['access_auto'] } } },
       client: {
         callTool: mockCallTool,
       },

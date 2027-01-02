@@ -227,6 +227,7 @@ describe('graphql server with per-user credentials (#1657)', () => {
     mockServerDao.findById.mockImplementation(async () => ({
       name: SERVER_NAME,
       type: 'graphql',
+      tools: { [TOOL_NAME]: { enabled: true, tags: ['access_auto'] } },
       owner: 'admin',
       visibility: 'public',
       enabled: true,

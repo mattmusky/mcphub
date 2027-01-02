@@ -1557,7 +1557,7 @@ describe('Code Mode smart routing & dispatch integration', () => {
       mockGetServerDao.mockReturnValue({
         findById: async (name: string) =>
           name === 'github'
-            ? { tools: { 'github-list_issues': { hiddenParams: ['apiToken'] } } }
+            ? { tools: { 'github-list_issues': { hiddenParams: ['apiToken'], tags: ['access_auto'] } } }
             : undefined,
       });
       initSmartRoutingService(

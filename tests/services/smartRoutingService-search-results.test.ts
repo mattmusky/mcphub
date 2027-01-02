@@ -285,7 +285,8 @@ describe('smartRoutingService search_tools results', () => {
       const expected = {
         name: 'chat::list_messages',
         title: 'List messages',
-        description: 'List messages',
+        approval: 'exact',
+        description: expect.stringContaining('List messages'),
         inputSchema: schema('chatId'),
         annotations: { readOnlyHint: true },
         serverName: 'chat',
@@ -313,13 +314,14 @@ describe('smartRoutingService search_tools results', () => {
         'icons',
         '_meta',
         'serverName',
+        'approval',
         'score',
       ]);
       expect(tool.icons).toEqual(richTool.icons);
       expect(Object.keys(await describeTool())).toEqual(Object.keys(tool).slice(0, -1));
     });
 
-    it('sends only name, description, inputSchema and serverName for an empty list', async () => {
+    it('keeps approval information even when no optional fields are selected', async () => {
       mockGetSmartRoutingConfig.mockResolvedValue({
         progressiveDisclosure: false,
         toolDefinitionFields: [],
@@ -328,7 +330,8 @@ describe('smartRoutingService search_tools results', () => {
       expect((await search()).tools).toEqual([
         {
           name: 'chat::list_messages',
-          description: 'List messages',
+          approval: 'exact',
+          description: expect.stringContaining('List messages'),
           inputSchema: schema('chatId'),
           serverName: 'chat',
           score: 0.64,
@@ -396,7 +399,15 @@ describe('smartRoutingService search_tools results', () => {
 
       const payload = await search('find my note');
 
-      expect(payload.tools).toEqual([{ ...notesTool, serverName: 'notes', score: 0.6 }]);
+      expect(payload.tools).toEqual([
+        {
+          ...notesTool,
+          description: expect.stringContaining(notesTool.description),
+          approval: 'exact',
+          serverName: 'notes',
+          score: 0.6,
+        },
+      ]);
     });
 
     it('names them in the no-match message', async () => {
@@ -413,6 +424,8 @@ describe('smartRoutingService search_tools results', () => {
       expect(result.isError).toBeUndefined();
       expect(JSON.parse(result.content[0].text).tool).toEqual({
         ...notesTool,
+        description: expect.stringContaining(notesTool.description),
+        approval: 'exact',
         serverName: 'notes',
       });
     });
@@ -440,13 +453,15 @@ describe('smartRoutingService search_tools results', () => {
       expect(payload.tools.slice(1)).toEqual([
         {
           name: 'chat::search_chats',
-          description: 'Search chats',
+          approval: 'exact',
+          description: expect.stringContaining('Search chats'),
           serverName: 'chat',
           score: 0.49,
         },
         {
           name: 'chat::send_message',
-          description: 'Send a message',
+          approval: 'exact',
+          description: expect.stringContaining('Send a message'),
           serverName: 'chat',
           score: 0.44,
         },
@@ -505,7 +520,7 @@ describe('smartRoutingService search_tools results', () => {
     it('hides parameters and applies a bare-name description in search_tools hits', async () => {
       const payload = await search('send a chat message');
 
-      expect(payload.tools[0].description).toBe('Post.');
+      expect(payload.tools[0].description).toMatch(/access_once.*Post\.$/);
       expect(Object.keys(payload.tools[0].inputSchema.properties)).toEqual(['text']);
     });
 
@@ -513,7 +528,7 @@ describe('smartRoutingService search_tools results', () => {
       const result = await handleDescribeToolRequest('chat::send_message', 'smart-session');
       const { tool } = JSON.parse(result.content[0].text);
 
-      expect(tool.description).toBe('Post.');
+      expect(tool.description).toMatch(/access_once.*Post\.$/);
       expect(Object.keys(tool.inputSchema.properties)).toEqual(['text']);
     });
   });

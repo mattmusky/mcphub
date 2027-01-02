@@ -70,6 +70,10 @@ beforeAll(async () => {
   process.env.USE_DB = 'false';
   const upstream = {
     type: 'stdio' as const,
+    tools: {
+      ask: { enabled: true, tags: ['access_auto'] },
+      capabilities: { enabled: true, tags: ['access_auto'] },
+    },
     command: process.execPath,
     args: [path.resolve('tests/fixtures/elicitation-server.mjs')],
     owner: 'admin',
@@ -121,6 +125,7 @@ beforeAll(async () => {
       shared: upstream,
       modern: {
         type: 'streamable-http',
+        tools: { ask: { enabled: true, tags: ['access_auto'] } },
         url: `http://127.0.0.1:${(modernUpstream.address() as { port: number }).port}`,
         protocolNegotiation: 'auto',
         perSessionClient: true,

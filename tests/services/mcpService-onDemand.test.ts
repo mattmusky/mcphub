@@ -176,6 +176,10 @@ const ON_DEMAND_CONFIG = {
   args: [],
   startOnDemand: true,
   enabled: true,
+  tools: {
+    ping: { enabled: true, tags: ['access_auto'] },
+    'demo::demo::ping': { enabled: true, tags: ['access_auto'] },
+  },
 };
 
 const createSleepingServerInfo = (overrides: Record<string, any> = {}) => ({
@@ -187,7 +191,7 @@ const createSleepingServerInfo = (overrides: Record<string, any> = {}) => ({
   prompts: [],
   resources: [],
   options: {},
-  config: { startOnDemand: true, type: 'stdio', command: 'node' },
+  config: ON_DEMAND_CONFIG,
   ...overrides,
 });
 

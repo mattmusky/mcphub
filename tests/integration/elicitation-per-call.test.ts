@@ -262,6 +262,7 @@ beforeAll(async () => {
   const upstream = {
     type: 'streamable-http' as const,
     url: modernUrl,
+    tools: { ask: { enabled: true, tags: ['access_auto'] } },
     owner: 'admin',
     visibility: 'public' as const,
   };

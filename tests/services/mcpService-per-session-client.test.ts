@@ -215,6 +215,7 @@ const makeServerInfo = (config: IsolatedConfig) => {
     transport: new MockStreamableHTTPClientTransport(new URL('https://example.com/mcp')),
     options: {},
     config: {
+      tools: { do_thing: { enabled: true, tags: ['access_auto'] } },
       name: 'iso-server',
       type: 'streamable-http',
       url: 'https://example.com/mcp',

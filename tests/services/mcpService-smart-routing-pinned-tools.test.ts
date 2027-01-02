@@ -80,7 +80,11 @@ const mockServerDao = {
       ? {
           name: 'time',
           tools: {
-            'time::get_current_time': { enabled: true, description: 'Current time (override)' },
+            'time::get_current_time': {
+              enabled: true,
+              tags: ['access_auto'],
+              description: 'Current time (override)',
+            },
             'time::convert_time': { enabled: false },
           },
         }
@@ -250,7 +254,10 @@ describe('mcpService $smart/<group> pinned tools', () => {
     cleanupAllServers();
     setServerInfosForTest([
       serverInfo('time', ['get_current_time', 'convert_time'], mockTimeCallTool, {
-        tools: { 'time::convert_time': { enabled: false } },
+        tools: {
+          'time::get_current_time': { enabled: true, tags: ['access_auto'] },
+          'time::convert_time': { enabled: false },
+        },
       }),
       notesServer(),
     ]);
@@ -423,7 +430,9 @@ describe('mcpService $smart/<group> pinned tools', () => {
       );
 
     beforeEach(() => {
-      const viewer = serverInfo('viewer', ['show', 'other'], viewerCallTool);
+      const viewer = serverInfo('viewer', ['show', 'other'], viewerCallTool, {
+        tools: { refresh: { enabled: true, tags: ['access_auto'] } },
+      });
       viewer.tools[0]._meta = { ui: { resourceUri: 'ui://viewer/show' } };
       viewer.tools.push({
         ...tool('viewer', 'refresh'),

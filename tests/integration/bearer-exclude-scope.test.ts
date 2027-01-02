@@ -63,6 +63,7 @@ beforeAll(async () => {
     mcpServers: {
       visible: {
         type: 'stdio',
+        tools: { identity: { enabled: true, tags: ['access_auto'] } },
         command: process.execPath,
         args: [fixture],
         owner: 'admin',
@@ -70,6 +71,7 @@ beforeAll(async () => {
       },
       secret: {
         type: 'stdio',
+        tools: { identity: { enabled: true, tags: ['access_auto'] } },
         command: process.execPath,
         args: [fixture],
         owner: 'admin',

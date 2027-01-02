@@ -104,6 +104,7 @@ it('falls back to the legacy handshake when auto negotiation fails on a 5xx prob
       mcpServers: {
         'probe-500-upstream': {
           type: 'streamable-http',
+          tools: { ping: { enabled: true, tags: ['access_auto'] } },
           url: `http://127.0.0.1:${port}/mcp`,
           owner: 'admin',
         },
@@ -134,6 +135,7 @@ it('does not fall back to the legacy handshake when the probe is rejected with 4
       mcpServers: {
         'probe-401-upstream': {
           type: 'streamable-http',
+          tools: { ping: { enabled: true, tags: ['access_auto'] } },
           url: `http://127.0.0.1:${port}/mcp`,
           owner: 'admin',
         },
@@ -163,6 +165,7 @@ it('falls back to the legacy handshake for per-session isolated clients', async 
       mcpServers: {
         'probe-500-isolated': {
           type: 'streamable-http',
+          tools: { ping: { enabled: true, tags: ['access_auto'] } },
           url: `http://127.0.0.1:${port}/mcp`,
           owner: 'admin',
           perSessionClient: true,

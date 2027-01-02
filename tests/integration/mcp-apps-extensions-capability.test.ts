@@ -168,6 +168,7 @@ beforeAll(async () => {
       arr: {
         type: 'streamable-http',
         url: arrUpstreamUrl,
+        tools: { get_media_details: { enabled: true, tags: ['access_auto'] } },
         owner: alice,
         visibility: 'private',
       },

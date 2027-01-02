@@ -3,11 +3,18 @@ import type { Client } from '../clients/mcpSdkClient.js';
 import type { ServerInfo, Tool, ToolPolicyAudit } from '../types/index.js';
 import { containsStagingRef } from './fileStaging/dispatch.js';
 import { queryApproval, ToolApprovalError, type Target } from './approvalWebhook.js';
+import { approvalMode } from './toolAccess.js';
+
+export { approvalMode };
+
 // Add the cue only when presenting tools. Keep stored descriptions and embeddings unchanged.
 export const describeApproval = (description: string, tags?: readonly string[]): string => {
   const mode = approvalMode(tags);
   if (!mode) return description;
-  const scope = mode === 'exact' ? 'exact arguments, one use' : 'tool name only, reusable';
+  const scope =
+    mode === 'exact'
+      ? 'access_once, exact arguments including {} for no inputs, one use'
+      : 'access_task, tool name only, reusable for this task until expiry';
   const cue = `Requires approval: Pre-request via mcphub_request_access (${scope}).`;
   const body = description.replace(
     /^Requires approval:\s*(?:Pre-request via mcphub_request_access \([^)]+\)\.\s*)?/i,
@@ -16,24 +23,15 @@ export const describeApproval = (description: string, tags?: readonly string[]):
   return body ? `${cue} ${body}` : cue;
 };
 
-export const approvalMode = (tags?: readonly string[]) => {
-  const normalized = tags?.map((tag) => tag.trim().toLowerCase());
-  // Legacy tags stay gated until operators finish migrating existing servers.
-  if (normalized?.includes('privileged_values') || normalized?.includes('privileged'))
-    return 'exact';
-  if (normalized?.includes('privileged_tool')) return 'tool';
-  return undefined;
-};
-
 const approvalTools: Tool[] = [
   {
     name: 'mcphub_request_access',
     description:
       `Discover first. Before calling tools marked Requires approval, prefer one batch for all known needs on this route with a shared reason. Each batch groups new items on one Slack card. ` +
-      'For privileged_tool, send the listed tool name only. Approval is reusable until expiry. ' +
-      'For privileged_values (also legacy privileged), send the listed name and exact arguments for one use. Changed arguments need a new approval. ' +
+      'Call access_auto tools directly without requesting approval. For access_task, send the listed tool name only. Reuse that tool with any arguments for this task until expiry. ' +
+      'For access_once (default), send the listed name and exact arguments, including {} for no inputs. Each use needs approval, even with identical arguments. Omit secrets. ' +
       'Pre-request newly needed tools later with the same task. Never guess arguments. Check pending requestIds together with mcphub_request_status. Do not resubmit. ' +
-      'Invoke only allowed items on this route with task on call_tool (direct MCP: _meta.mcphubTask). Stop on denial.',
+      'Wait for allow. Pass the returned task on call_tool or _meta.mcphubTask on direct MCP calls. Stay on the same route. Stop on denial.',
     inputSchema: {
       type: 'object',
       properties: {

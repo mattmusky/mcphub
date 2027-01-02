@@ -69,6 +69,10 @@ beforeAll(async () => {
   const fixture = path.resolve('tests/fixtures/credential-server.mjs');
   const upstream = {
     type: 'stdio' as const,
+    tools: {
+      identity: { enabled: true, tags: ['access_auto'] },
+      rotate_identity: { enabled: true, tags: ['access_auto'] },
+    },
     command: process.execPath,
     args: [fixture],
     owner: 'admin',

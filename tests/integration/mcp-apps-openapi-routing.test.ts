@@ -126,6 +126,7 @@ beforeAll(async () => {
       },
       rest: {
         type: 'openapi',
+        tools: { identity: { enabled: true, tags: ['access_auto'] } },
         owner: alice,
         visibility: 'private',
         credentialTemplate,

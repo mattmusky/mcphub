@@ -110,11 +110,21 @@ See [Docker Setup](https://docs.mcphub.app/configuration/docker-setup) for build
 
 [Self-host on a VPS with Docker Compose and Caddy (Simafri guide)](https://www.simafri.com/en/guides/self-host-mcphub/): a step-by-step walkthrough that sets `ADMIN_PASSWORD`, `JWT_SECRET` and `MCPHUB_CREDENTIAL_ENCRYPTION_KEY` before the first start, serves HTTPS through Caddy, and covers backups and upgrades.
 
-### Privileged tool approvals (fork)
+### Tool access and approvals (fork)
 
 Use a dedicated system bearer key per agent. Configure `MCPHUB_APPROVAL_WEBHOOK_URL` (HTTPS) and `MCPHUB_APPROVAL_SECRET` (at least 32 bytes). Deploy the batch-capable v3 workflows before enabling this build. No local approval database is needed.
 
-Discover tools first. Prefer one `mcphub_request_access` batch for known needs on the same route with a shared reason and task or ticket. New items share one Slack card. Matching receipts are reused. If more needs emerge, request them separately under the same task. For `privileged_tool` provide the tool name only. For `privileged_values` or legacy `privileged` include exact arguments for one use. Exact takes precedence.
+Set one access tag on the individual tool in the dashboard. Server tags only affect discovery. Normal key, group and tool policies still apply. Disable a tool to prevent its use.
+
+| Tool tag | Agent behavior |
+| --- | --- |
+| `access_auto` | Call directly without an approval request. |
+| `access_task` | Request the listed tool name only. Reuse that tool with any arguments for this task until expiry. |
+| `access_once` or no access tag | Request the listed name and exact arguments, including `{}` for no inputs. Each approval covers one invocation. |
+
+Conflicting or unknown `access_` tags require one-use approval. Only explicit exceptions relax the default. A missing webhook or an unsupported caller cannot run a gated tool. Review existing exceptions before upgrading. Older labels alone no longer authorize reusable access.
+
+Discover tools first and follow each approval cue. Prefer one `mcphub_request_access` batch for known needs on the same route with a shared reason and task or ticket. New items share one Slack card. Matching receipts are reused. Request later needs separately under the same task. This example requests task access for the first tool and one use for the second.
 
 ```json
 {"task":"LAB-42","reason":"Check dashboard alerts","items":[{"tool":"list_dashboards"},{"tool":"check_alert","arguments":{"id":42}}]}

@@ -121,6 +121,7 @@ const buildDeclaration = (
 ) => ({
   name: 'gql',
   type: 'graphql' as const,
+  tools: { FindCustomer: { enabled: true, tags: ['access_auto'] } },
   owner: 'admin',
   visibility: 'public' as const,
   url,
